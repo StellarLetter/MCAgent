@@ -194,6 +194,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - 绑定只表示 QQ 与游戏账号由同一人使用，**不授予 OP、`/sudo`、LuckPerms/WorldEdit 权限或 SMPAuth 邀请额度**，也与管理员/服主认证相互独立（认证仍只能走控制台 `/qqagent auth`）。
 - 回执号会出现在群里的机器人回复中，群里任何能执行游戏内命令的人都可能抢先用它绑定；绑定不授予任何权限，但如需清理，停服后编辑/删除 `config/qqagent/bindings.json` 中对应项即可（目前没有解绑/撤销命令）。
 - 和认证回执一样，为同一 QQ 身份重新申请回执会使旧回执失效。
+- 已存在的 `config/qqagent/system-prompt.txt` 不会随版本自动更新；要让模型稳定地主动调用 `request_qq_bind`，请参考新版默认提示词，把 `request_qq_bind` 的说明行（以及 `/qqagent bind` 例外）手动加入该文件并 `/qqagent reload`。即使未改，工具说明本身也会告诉模型何时使用该工具。
 
 ## 管理命令（需要 OP / GAMEMASTERS）
 
