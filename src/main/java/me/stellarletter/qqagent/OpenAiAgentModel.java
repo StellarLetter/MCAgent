@@ -58,6 +58,9 @@ public final class OpenAiAgentModel implements AgentModel {
             JsonObject thinking = new JsonObject();
             thinking.addProperty("type", "disabled");
             requestBody.add("thinking", thinking);
+        } else if (config.reasoningEffort != null && !config.reasoningEffort.isBlank()) {
+            // Thinking stays on (provider default) with the requested strength.
+            requestBody.addProperty("reasoning_effort", config.reasoningEffort);
         }
 
         Duration configured = Duration.ofSeconds(config.timeoutSeconds);
@@ -77,7 +80,10 @@ public final class OpenAiAgentModel implements AgentModel {
         long startedNanos = System.nanoTime();
         DetailedLog.event("llm-request", "model=" + config.model + " url=" + config.chatCompletionsUrl()
                 + " messages=" + messages.size() + " tools=" + (tools == null ? 0 : tools.size())
-                + " max_tokens=" + config.maxOutputTokens + " disableThinking=" + config.disableThinking);
+                + " max_tokens=" + config.maxOutputTokens + " disableThinking=" + config.disableThinking
+                + " reasoningEffort=" + (config.reasoningEffort == null || config.reasoningEffort.isBlank()
+                        ? "(unset)" : config.reasoningEffort)
+                + (config.disableThinking ? " (reasoning_effort not sent: thinking disabled)" : ""));
         HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
         DetailedLog.event("llm-http", "status=" + response.statusCode() + " elapsedMs=" + elapsedMs

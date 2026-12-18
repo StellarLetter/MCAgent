@@ -101,6 +101,39 @@ class OpenAiAgentModelTest {
     }
 
     @Test
+    void sendsReasoningEffortWhenThinkingIsNotDisabled() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        server = startServer(requestBody, new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"好的。\"}", "stop");
+        QQAgentConfig.Llm llm = llm(server);
+        llm.reasoningEffort = "high";
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+
+        model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5));
+
+        JsonObject sent = JsonParser.parseString(requestBody.get()).getAsJsonObject();
+        assertEquals("high", sent.get("reasoning_effort").getAsString());
+        assertFalse(sent.has("thinking"));
+    }
+
+    @Test
+    void disableThinkingWinsOverReasoningEffort() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        server = startServer(requestBody, new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"好的。\"}", "stop");
+        QQAgentConfig.Llm llm = llm(server);
+        llm.disableThinking = true;
+        llm.reasoningEffort = "max";
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+
+        model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5));
+
+        JsonObject sent = JsonParser.parseString(requestBody.get()).getAsJsonObject();
+        assertEquals("disabled", sent.getAsJsonObject("thinking").get("type").getAsString());
+        assertFalse(sent.has("reasoning_effort"));
+    }
+
+    @Test
     void outputCutBeforeAnyContentIsReportedAsTruncation() throws Exception {
         server = startServer(new AtomicReference<>(), new AtomicReference<>(),
                 "{\"role\":\"assistant\",\"content\":\"\"}", "length");

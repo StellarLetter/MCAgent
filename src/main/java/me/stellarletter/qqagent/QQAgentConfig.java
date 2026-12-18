@@ -43,6 +43,12 @@ public final class QQAgentConfig {
         public int maxOutputTokens = 2048;
         /** Send thinking={"type":"disabled"} (DeepSeek reasoning models). Off by default for other providers. */
         public boolean disableThinking = false;
+        /**
+         * Thinking strength for providers that accept OpenAI-style reasoning_effort.
+         * Empty = do not send the field (provider default). Ignored when disableThinking=true.
+         * Known values: none / minimal / low / medium / high / xhigh / ultra / max.
+         */
+        public String reasoningEffort = "";
         public int maxReplyCodePoints = 160;
         public int maxInputCodePoints = 1200;
 
@@ -173,6 +179,7 @@ public final class QQAgentConfig {
         llm.apiKey = firstNonBlank(llm.apiKey, envKey);
         llm.timeoutSeconds = clamp(llm.timeoutSeconds, 5, 120);
         llm.maxOutputTokens = clamp(llm.maxOutputTokens, 64, 8192);
+        llm.reasoningEffort = normalizeReasoningEffort(llm.reasoningEffort);
         llm.maxReplyCodePoints = clamp(llm.maxReplyCodePoints, 40, 1000);
         llm.maxInputCodePoints = clamp(llm.maxInputCodePoints, 100, 4000);
 
@@ -219,6 +226,18 @@ public final class QQAgentConfig {
             }
         }
         allowedGroupOpenIds = groups.stream().distinct().toList();
+    }
+
+    private static final List<String> REASONING_EFFORTS = List.of(
+            "none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max");
+
+    /** Trims and lowercases a reasoning_effort value; unknown values become "" (field not sent). */
+    static String normalizeReasoningEffort(String value) {
+        if (value == null) {
+            return "";
+        }
+        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+        return REASONING_EFFORTS.contains(normalized) ? normalized : "";
     }
 
     private static String normalizeBase(String value) {

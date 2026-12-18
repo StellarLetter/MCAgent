@@ -138,6 +138,7 @@ public final class QQAgentServer {
                 + " baseUrl=" + newConfig.llm.baseUrl
                 + " maxOutputTokens=" + newConfig.llm.maxOutputTokens
                 + " disableThinking=" + newConfig.llm.disableThinking
+                + " reasoningEffort=" + newConfig.llm.reasoningEffort
                 + " maxReplyCodePoints=" + newConfig.llm.maxReplyCodePoints
                 + " timeoutSeconds=" + newConfig.llm.timeoutSeconds
                 + " maxSteps=" + newConfig.agent.maxSteps

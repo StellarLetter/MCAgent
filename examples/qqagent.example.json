@@ -12,6 +12,7 @@
     "timeoutSeconds": 20,
     "maxOutputTokens": 2048,
     "disableThinking": false,
+    "reasoningEffort": "",
     "maxReplyCodePoints": 160,
     "maxInputCodePoints": 1200
   },
