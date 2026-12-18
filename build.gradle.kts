@@ -3,7 +3,7 @@ plugins {
     id("java")
 }
 
-group = "com.cosmos"
+group = "me.stellarletter"
 version = "0.2.0"
 base {
     archivesName = "QQAgent"
