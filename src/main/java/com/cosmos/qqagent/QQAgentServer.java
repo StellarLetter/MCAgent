@@ -164,6 +164,11 @@ public final class QQAgentServer {
             return;
         }
         runtime = next;
+        if (stopped) {
+            runtime = null;
+            next.stop();
+            return;
+        }
         try {
             next.start();
         } catch (Exception e) {
@@ -171,6 +176,11 @@ public final class QQAgentServer {
             next.stop();
             lifecycleStatus = "start failed: " + e;
             LOGGER.error("QQAgent runtime start failed: {}", e.toString());
+            return;
+        }
+        if (stopped) {
+            runtime = null;
+            next.stop();
             return;
         }
         lifecycleStatus = "running";
