@@ -28,11 +28,12 @@ public final class QQAgentCommands {
         dispatcher.register(Commands.literal("qqagent")
                 .requires(MANAGE)
                 .then(Commands.literal("status").executes(QQAgentCommands::status))
+                .then(Commands.literal("reload").executes(QQAgentCommands::reload))
                 .executes(QQAgentCommands::usage));
     }
 
     private static int usage(CommandContext<CommandSourceStack> context) {
-        reply(context.getSource(), "用法：/qqagent status");
+        reply(context.getSource(), "用法：/qqagent status | reload");
         return 1;
     }
 
@@ -43,6 +44,16 @@ public final class QQAgentCommands {
             return 0;
         }
         reply(context.getSource(), server.statusText());
+        return 1;
+    }
+
+    private static int reload(CommandContext<CommandSourceStack> context) {
+        if (QQAgentServer.get() == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        QQAgentServer.requestReload();
+        reply(context.getSource(), "已提交配置重载和网关重连，稍后用 /qqagent status 查看结果");
         return 1;
     }
 

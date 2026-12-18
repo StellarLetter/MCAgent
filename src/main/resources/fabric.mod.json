@@ -3,7 +3,7 @@
   "id": "qqagent",
   "version": "${version}",
   "name": "QQAgent",
-  "description": "Minimal server-side QQ group @ assistant: official QQ Bot API + a small LLM decision/reply loop. Runs LLM work on a dedicated worker thread.",
+  "description": "Lightweight server-side QQ group agent: official QQ Bot API + native tool-calling LLM, read-only server tools, short-term memory, rate limits, and live config reload.",
   "authors": ["cosmos"],
   "contact": {},
   "license": "MIT",

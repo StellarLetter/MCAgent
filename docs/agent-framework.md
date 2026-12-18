@@ -1,7 +1,7 @@
 # QQAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：设计稿，尚未改动 v0.1 的运行时行为
+> 状态：已实现为 QQAgent 0.2.0（2026-12-18）；本文保留设计过程，实际行为见 [README](../README.md)。
 > 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
@@ -297,12 +297,12 @@ v0.2 的安全性依赖“工具面小”：
 新增/调整：
 
 - 新增 `AgentLoop`、`AgentRequest`、`AgentReply`、`AgentModel`、`ModelClient`（或扩展 `LlmClient`）、`ToolSpec`、`AgentTool`、`ToolRegistry`、`ToolExecutor`、`ToolContext`、`ConversationStore`、`AgentPolicy`、`RateLimiter`；
-- 用原生 `tools` 请求替换 `LlmDecision` 的一次性 JSON 协议；`AgentCore` 可删除或改名，旧测试迁移；
-- `OnlineCountProvider` 改为 `get_server_status` 工具；`AgentCore` 的在线人数路径由工具 + 模型最终回复替代；
+- 用原生 `tools` 请求替换 `LlmDecision` 的一次性 JSON 协议；实际实现保留 `AgentCore` 作为 worker 协调器，新增 `AgentLoop` 做循环，旧测试已迁移；
+- `OnlineCountProvider` 改为 `get_server_status` 工具；在线人数路径由工具 + 模型最终回复替代；
 - `QQAgentConfig` 增加 `agent`；`QQAgentServer.statusText()` 增加工具/session/计数；
-- 可能新增 `/qqagent status` 的 agent 信息；`/qqagent reload` 暂不做（需要单独设计网关重启秩序，避免同时存在两个网关连接）。
+- 新增 `/qqagent status` 的 agent 信息；`/qqagent reload` 已实现为异步 Lifecycle 任务：成功重载时释放旧 runtime 并重连网关，配置解析失败时保留旧 runtime。
 
-当前 v0.1 的群发现和被动回复行为不变；v0.2 目标版本号 `0.2.0`。
+当前 v0.1 的群发现和被动回复行为不变；v0.2 已实现并使用版本号 `0.2.0`。
 
 ## 12. 测试计划
 
@@ -312,7 +312,7 @@ v0.2 的安全性依赖“工具面小”：
 - `ToolRegistry` / schema：合法参数、缺参数、类型错误、多余参数、未知工具、结果截断。
 - `ConversationStore`：同用户保留、不同用户隔离、TTL、LRU、最大条数。
 - `RateLimiter`：冷却、每分钟窗口；并发调用不变。
-- `LlmClient`：native tool_calls 请求/响应；多轮 tool 消息回放；模型不支持 tools 时的报错文本。
+- `OpenAiAgentModel`：native tool_calls 请求/响应；多轮 tool 消息回放；模型不支持 tools 时的报错文本。
 - 现有 fake QQ gateway 测试继续跑。
 
 本地集成（真实机器人 + 本机模型）：
@@ -336,16 +336,16 @@ v0.2 的安全性依赖“工具面小”：
 5. **联调**：本地真实机器人复测上述用例；通过后更新 README/版本 0.2.0，再谈云服。
 6. **后续**：动作工具、跨会话持久化、UI/管理面板，都不塞进这一步；按需另立方案。
 
-## 14. 待确认的取舍
+## 14. 已确认的取舍
 
-建议默认由我按以下选项实现，除非你要改：
+用户确认“其它按默认走”，并额外要求实现 `/qqagent reload`：
 
 1. **第一版只做只读工具**（`get_server_status`、`list_players`），动作类工具下一阶段；
 2. **原生 tool calling**，当前 `deepseek-flash` 已验证支持；不先写 JSON 协议的额外循环；
 3. **按 `(群, 用户)` 的短期上下文**，TTL 10 分钟、最多 4 轮，不持久化、不混用户；
-4. **v0.1 的自然语言在线人数分类路径由 Agent 工具调用替代**；如要保留“精确人数确定性快路径”，可额外加 `!online`/`!list` 明确命令，不影响自然语言 agent；
+4. **v0.1 的自然语言在线人数分类路径由 Agent 工具调用替代**；没有实现 `!online`/`!list` 快路径；
 5. **单 worker 线程**，不扩线程池；
-6. 不做 `/qqagent reload`，改配置仍通过重启服务器生效。
+6. `/qqagent reload` 已实现（异步 Lifecycle 线程；配置解析失败保留旧 runtime，成功则先停旧 runtime 再重连网关）。
 
 ## 15. 与现有设计的关系
 

@@ -1,0 +1,104 @@
+package com.cosmos.qqagent;
+
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import net.minecraft.server.MinecraftServer;
+
+/**
+ * Validates a model tool call and executes it on the Minecraft server thread.
+ * The agent worker waits with a bounded timeout and turns every failure into a
+ * small tool result for the model; it never touches game state itself.
+ */
+public final class ToolExecutor implements ToolInvoker {
+    private static final Logger LOGGER = LoggerFactory.getLogger("QQAgent");
+
+    private final ToolRegistry registry;
+    private final MinecraftServer server;
+    private final Executor serverExecutor;
+    private final Duration timeout;
+
+    public ToolExecutor(ToolRegistry registry, MinecraftServer server, Executor serverExecutor, Duration timeout) {
+        this.registry = registry;
+        this.server = server;
+        this.serverExecutor = serverExecutor;
+        this.timeout = timeout;
+    }
+
+    @Override
+    public ToolResult execute(ToolCall call, AgentRequest request) {
+        AgentTool tool = registry.find(call.name());
+        if (tool == null) {
+            return ToolResult.error("unknown tool: " + safeName(call.name()));
+        }
+        JsonObject args;
+        try {
+            args = parseArguments(call.argumentsJson());
+        } catch (RuntimeException e) {
+            return ToolResult.error("arguments are not a JSON object");
+        }
+        String invalid = JsonSchemaValidator.validate(tool.spec().inputSchema(), args);
+        if (invalid != null) {
+            return ToolResult.error("invalid arguments: " + invalid);
+        }
+
+        CompletableFuture<JsonObject> future = new CompletableFuture<>();
+        try {
+            serverExecutor.execute(() -> {
+                try {
+                    future.complete(tool.invoke(args, new ToolContext(server, request)));
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+        } catch (Throwable t) {
+            return ToolResult.error("tool scheduler unavailable");
+        }
+
+        try {
+            return ToolResult.ok(future.get(timeout.toMillis(), TimeUnit.MILLISECONDS));
+        } catch (TimeoutException e) {
+            future.cancel(false);
+            return ToolResult.error("tool timed out after " + timeout.toMillis() + "ms");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ToolResult.error("tool execution interrupted");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            LOGGER.warn("QQAgent tool {} failed: {}", call.name(), cause.toString());
+            return ToolResult.error("tool execution failed");
+        } catch (Exception e) {
+            LOGGER.warn("QQAgent tool {} failed: {}", call.name(), e.toString());
+            return ToolResult.error("tool execution failed");
+        }
+    }
+
+    private static JsonObject parseArguments(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return new JsonObject();
+        }
+        JsonElement element = JsonParser.parseString(raw);
+        if (!element.isJsonObject()) {
+            throw new IllegalArgumentException("arguments must be an object");
+        }
+        return element.getAsJsonObject();
+    }
+
+    private static String safeName(String name) {
+        if (name == null) {
+            return "(null)";
+        }
+        return name.length() <= 64 ? name : name.substring(0, 64);
+    }
+}

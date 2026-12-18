@@ -12,5 +12,26 @@
     "timeoutSeconds": 20,
     "maxReplyCodePoints": 160,
     "maxInputCodePoints": 1200
+  },
+  "agent": {
+    "maxSteps": 4,
+    "maxToolCalls": 4,
+    "requestTimeoutSeconds": 30,
+    "toolTimeoutSeconds": 2,
+    "history": {
+      "enabled": true,
+      "maxMessages": 8,
+      "ttlSeconds": 600,
+      "maxSessions": 256
+    },
+    "rateLimit": {
+      "cooldownSeconds": 3,
+      "perUserPerMinute": 6,
+      "perGroupPerMinute": 12
+    },
+    "tools": {
+      "get_server_status": true,
+      "list_players": true
+    }
   }
 }

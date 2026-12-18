@@ -348,6 +348,10 @@ public final class QQGatewayClient {
 
         @Override
         public void onOpen(WebSocket webSocket) {
+            if (stopped.get()) {
+                webSocket.abort();
+                return;
+            }
             // Set the reference here (rather than after buildAsync returns) so
             // Hello/close callbacks that arrive immediately still have a live socket.
             socket.set(webSocket);
@@ -360,10 +364,12 @@ public final class QQGatewayClient {
             if (last) {
                 String message = textBuffer.toString();
                 textBuffer.setLength(0);
-                try {
-                    handleFrame(webSocket, message);
-                } catch (RuntimeException e) {
-                    LOGGER.warn("QQAgent gateway frame handling failed: {}", describe(e));
+                if (!stopped.get() && webSocket == socket.get()) {
+                    try {
+                        handleFrame(webSocket, message);
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("QQAgent gateway frame handling failed: {}", describe(e));
+                    }
                 }
             }
             webSocket.request(1);

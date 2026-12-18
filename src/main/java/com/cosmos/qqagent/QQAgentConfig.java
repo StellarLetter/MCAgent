@@ -30,6 +30,7 @@ public final class QQAgentConfig {
     /** Empty means "accept any group" (useful for first discovery); set this after validation. */
     public List<String> allowedGroupOpenIds = new ArrayList<>();
     public Llm llm = new Llm();
+    public Agent agent = new Agent();
 
     public static final class Llm {
         public String baseUrl = "https://api.deepseek.com";
@@ -49,6 +50,34 @@ public final class QQAgentConfig {
             }
             return base + "/chat/completions";
         }
+    }
+
+    public static final class Agent {
+        public int maxSteps = 4;
+        public int maxToolCalls = 4;
+        public int requestTimeoutSeconds = 30;
+        public int toolTimeoutSeconds = 2;
+        public History history = new History();
+        public RateLimit rateLimit = new RateLimit();
+        public Tools tools = new Tools();
+    }
+
+    public static final class History {
+        public boolean enabled = true;
+        public int maxMessages = 8;
+        public int ttlSeconds = 600;
+        public int maxSessions = 256;
+    }
+
+    public static final class RateLimit {
+        public int cooldownSeconds = 3;
+        public int perUserPerMinute = 6;
+        public int perGroupPerMinute = 12;
+    }
+
+    public static final class Tools {
+        public boolean get_server_status = true;
+        public boolean list_players = true;
     }
 
     public static QQAgentConfig defaults() {
@@ -92,6 +121,29 @@ public final class QQAgentConfig {
         llm.timeoutSeconds = clamp(llm.timeoutSeconds, 5, 120);
         llm.maxReplyCodePoints = clamp(llm.maxReplyCodePoints, 40, 1000);
         llm.maxInputCodePoints = clamp(llm.maxInputCodePoints, 100, 4000);
+
+        if (agent == null) {
+            agent = new Agent();
+        }
+        if (agent.history == null) {
+            agent.history = new History();
+        }
+        if (agent.rateLimit == null) {
+            agent.rateLimit = new RateLimit();
+        }
+        if (agent.tools == null) {
+            agent.tools = new Tools();
+        }
+        agent.maxSteps = clamp(agent.maxSteps, 1, 8);
+        agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
+        agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
+        agent.toolTimeoutSeconds = clamp(agent.toolTimeoutSeconds, 1, 10);
+        agent.history.maxMessages = clamp(agent.history.maxMessages, 2, 20);
+        agent.history.ttlSeconds = clamp(agent.history.ttlSeconds, 60, 3600);
+        agent.history.maxSessions = clamp(agent.history.maxSessions, 16, 2048);
+        agent.rateLimit.cooldownSeconds = clamp(agent.rateLimit.cooldownSeconds, 0, 60);
+        agent.rateLimit.perUserPerMinute = clamp(agent.rateLimit.perUserPerMinute, 1, 60);
+        agent.rateLimit.perGroupPerMinute = clamp(agent.rateLimit.perGroupPerMinute, 1, 120);
 
         List<String> groups = new ArrayList<>();
         if (allowedGroupOpenIds != null) {

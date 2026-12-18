@@ -1,0 +1,140 @@
+package com.cosmos.qqagent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+
+class OpenAiAgentModelTest {
+    private HttpServer server;
+    private ExecutorService executor;
+
+    @AfterEach
+    void tearDown() {
+        if (server != null) {
+            server.stop(0);
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void parsesNativeToolCallAndSendsToolDefinitions() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        AtomicReference<String> authorization = new AtomicReference<>();
+        server = startServer(requestBody, authorization,
+                "{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"keep-me\","
+                        + "\"tool_calls\":[{\"id\":\"call-1\",\"type\":\"function\","
+                        + "\"function\":{\"name\":\"get_server_status\",\"arguments\":\"{}\"}}]}",
+                "tool_calls");
+
+        QQAgentConfig.Llm llm = llm(server);
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+        List<JsonObject> messages = List.of(
+                message("system", "you are a test"),
+                message("user", "在线几个人？"));
+        ToolSpec tool = new ToolSpec("get_server_status", "status", new JsonObject(), true);
+
+        ModelTurn turn = model.complete(messages, List.of(tool), Duration.ofSeconds(5));
+
+        assertTrue(turn.hasToolCalls());
+        assertEquals(1, turn.toolCalls().size());
+        assertEquals("call-1", turn.toolCalls().get(0).id());
+        assertEquals("get_server_status", turn.toolCalls().get(0).name());
+        assertEquals("{}", turn.toolCalls().get(0).argumentsJson());
+        assertEquals("keep-me", turn.assistantMessage().get("reasoning_content").getAsString());
+        assertEquals("Bearer test-key", authorization.get());
+
+        JsonObject sent = JsonParser.parseString(requestBody.get()).getAsJsonObject();
+        assertEquals("test-model", sent.get("model").getAsString());
+        assertEquals("auto", sent.get("tool_choice").getAsString());
+        assertEquals("get_server_status",
+                sent.getAsJsonArray("tools").get(0).getAsJsonObject()
+                        .getAsJsonObject("function").get("name").getAsString());
+    }
+
+    @Test
+    void finalTextWithoutToolsIsReturned() throws Exception {
+        server = startServer(new AtomicReference<>(), new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"当前在线 3 人。\"}", "stop");
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        ModelTurn turn = model.complete(List.of(message("user", "在线人数")), List.of(), Duration.ofSeconds(5));
+
+        assertFalse(turn.hasToolCalls());
+        assertEquals("当前在线 3 人。", turn.content());
+    }
+
+    @Test
+    void malformedToolCallIsRejected() throws Exception {
+        server = startServer(new AtomicReference<>(), new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"\","
+                        + "\"tool_calls\":[{\"function\":{\"name\":\"get_server_status\",\"arguments\":\"{}\"}}]}",
+                "tool_calls");
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        assertThrows(IOException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+    }
+
+    private HttpServer startServer(AtomicReference<String> requestBody,
+                                   AtomicReference<String> authorization,
+                                   String assistantMessage, String finishReason) throws Exception {
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        executor = Executors.newSingleThreadExecutor();
+        http.setExecutor(executor);
+        http.createContext("/v1/chat/completions", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+
+            JsonObject choice = new JsonObject();
+            choice.add("message", JsonParser.parseString(assistantMessage));
+            choice.addProperty("finish_reason", finishReason);
+            JsonArray choices = new JsonArray();
+            choices.add(choice);
+            JsonObject root = new JsonObject();
+            root.add("choices", choices);
+
+            byte[] bytes = root.toString().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        http.start();
+        return http;
+    }
+
+    private static QQAgentConfig.Llm llm(HttpServer server) {
+        QQAgentConfig.Llm llm = new QQAgentConfig.Llm();
+        llm.baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+        llm.apiKey = "test-key";
+        llm.model = "test-model";
+        return llm;
+    }
+
+    private static JsonObject message(String role, String content) {
+        JsonObject message = new JsonObject();
+        message.addProperty("role", role);
+        message.addProperty("content", content);
+        return message;
+    }
+}

@@ -3,13 +3,18 @@ package com.cosmos.qqagent;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,28 +22,38 @@ import org.slf4j.LoggerFactory;
 import net.minecraft.server.MinecraftServer;
 
 /**
- * Owns the QQ gateway, the LLM client, and the single dedicated agent worker.
- * Nothing here runs model or QQ network I/O on the Minecraft server thread.
+ * Stable controller around one reloadable {@link Runtime}. Net/minecraft work
+ * and model work never share a thread: gateway callbacks enqueue, the single
+ * agent worker runs the loop, and tools run via server.execute(...).
  */
 public final class QQAgentServer {
     private static final Logger LOGGER = LoggerFactory.getLogger("QQAgent");
     private static volatile QQAgentServer INSTANCE;
 
     private final MinecraftServer server;
-    private final QQAgentConfig config;
+    private final Path configDir;
+    private final long serverStartedAtMillis = System.currentTimeMillis();
+    private final ExecutorService lifecycleExecutor;
     private final Set<String> discoveredGroups = ConcurrentHashMap.newKeySet();
     private final Set<String> warnedGroups = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, Long> seenMessages = new ConcurrentHashMap<>();
+    private final AtomicLong rateLimited = new AtomicLong();
+    private final AtomicLong queueDropped = new AtomicLong();
+    private final AtomicLong reloads = new AtomicLong();
+    private final AtomicBoolean reloadQueued = new AtomicBoolean();
+    private volatile Runtime runtime;
+    private volatile QQAgentConfig loadedConfig;
+    private volatile String lifecycleStatus = "not started";
+    private volatile boolean stopped;
 
-    private volatile boolean active;
-    private volatile String statusDetail = "not started";
-    private ThreadPoolExecutor agentExecutor;
-    private QQGatewayClient gateway;
-    private AgentCore agentCore;
-
-    private QQAgentServer(MinecraftServer server, QQAgentConfig config) {
+    private QQAgentServer(MinecraftServer server, Path configDir) {
         this.server = server;
-        this.config = config;
+        this.configDir = configDir;
+        this.lifecycleExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "QQAgent-Lifecycle");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     public static void bootstrap(MinecraftServer server) {
@@ -46,77 +61,21 @@ public final class QQAgentServer {
             LOGGER.warn("QQAgent is already initialized; ignoring duplicate server-start event");
             return;
         }
-        Path configDir = server.getServerDirectory().resolve("config");
-        QQAgentConfig config;
-        String loadError = null;
-        try {
-            config = QQAgentConfig.load(configDir);
-        } catch (Exception e) {
-            LOGGER.error("QQAgent config load failed; using disabled defaults: {}", e.toString());
-            config = QQAgentConfig.defaults();
-            loadError = "config load failed: " + e.getMessage();
-        }
-        QQAgentServer instance = new QQAgentServer(server, config);
+        QQAgentServer instance = new QQAgentServer(server, server.getServerDirectory().resolve("config"));
         INSTANCE = instance;
-        if (loadError != null) {
-            instance.statusDetail = loadError;
-            return;
-        }
-        if (!config.enabled) {
-            instance.statusDetail = "disabled (enabled=false)";
-            LOGGER.info("QQAgent is disabled in config/{}", QQAgentConfig.FILE_NAME);
-            return;
-        }
-        if (config.appId.isBlank() || config.appSecret.isBlank()) {
-            instance.statusDetail = "missing appId/appSecret";
-            LOGGER.error("QQAgent enabled but appId/appSecret are empty; nothing connected");
-            return;
-        }
-        instance.start();
-    }
-
-    private void start() {
-        try {
-            HttpClient qqHttp = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(10))
-                    .version(HttpClient.Version.HTTP_1_1)
-                    .build();
-            TokenManager tokens = new TokenManager(config, qqHttp);
-            QQApiClient api = new QQApiClient(config, tokens, qqHttp);
-
-            agentExecutor = new ThreadPoolExecutor(
-                    1, 1, 0L, TimeUnit.MILLISECONDS,
-                    new ArrayBlockingQueue<>(32),
-                    runnable -> {
-                        Thread thread = new Thread(runnable, "QQAgent-Worker");
-                        thread.setDaemon(true);
-                        return thread;
-                    },
-                    new ThreadPoolExecutor.AbortPolicy());
-
-            agentCore = new AgentCore(
-                    new LlmClient(config.llm),
-                    this::onlineCount,
-                    api::sendGroupMessage,
-                    config.llm.maxInputCodePoints,
-                    config.llm.maxReplyCodePoints);
-
-            gateway = new QQGatewayClient(config, tokens, api, this::onGroupAt, this::onGroupEvent);
-            active = true;
-            statusDetail = "connecting";
-            gateway.start();
-            LOGGER.info("QQAgent started: LLM model={} @ {}, allowed groups={}",
-                    config.llm.model, config.llm.baseUrl,
-                    config.allowedGroupOpenIds.isEmpty() ? "ANY (discovery mode)" : config.allowedGroupOpenIds.size());
-        } catch (Exception e) {
-            statusDetail = "start failed: " + e;
-            LOGGER.error("QQAgent start failed: {}", e.toString());
-            shutdown();
-        }
+        instance.submitReload("startup");
     }
 
     public static QQAgentServer get() {
         return INSTANCE;
+    }
+
+    /** Queue a config reload + gateway reconnect without blocking the server thread. */
+    public static void requestReload() {
+        QQAgentServer instance = INSTANCE;
+        if (instance != null) {
+            instance.submitReload("command");
+        }
     }
 
     public static void stop() {
@@ -127,47 +86,122 @@ public final class QQAgentServer {
         }
     }
 
+    private void submitReload(String reason) {
+        if (stopped) {
+            return;
+        }
+        if (!reloadQueued.compareAndSet(false, true)) {
+            LOGGER.info("QQAgent reload already queued/running; ignoring {}", reason);
+            return;
+        }
+        try {
+            lifecycleExecutor.execute(() -> {
+                try {
+                    reloadNow(reason);
+                } catch (Throwable t) {
+                    lifecycleStatus = "reload failed: " + t;
+                    LOGGER.error("QQAgent reload failed: {}", t.toString());
+                } finally {
+                    reloadQueued.set(false);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            reloadQueued.set(false);
+        }
+    }
+
+    private synchronized void reloadNow(String reason) {
+        if (stopped) {
+            return;
+        }
+        lifecycleStatus = "reloading (" + reason + ")";
+        QQAgentConfig newConfig;
+        try {
+            newConfig = QQAgentConfig.load(configDir);
+        } catch (Exception e) {
+            // Keep the old runtime: a typo in the config file should not take the bot offline.
+            lifecycleStatus = "reload failed (kept old): " + e.getMessage();
+            LOGGER.error("QQAgent reload config load failed; keeping old runtime: {}", e.toString());
+            return;
+        }
+        loadedConfig = newConfig;
+
+        if (!newConfig.enabled) {
+            stopOldRuntime();
+            lifecycleStatus = "disabled (enabled=false)";
+            LOGGER.info("QQAgent is disabled in config/{}", QQAgentConfig.FILE_NAME);
+            return;
+        }
+        if (newConfig.appId.isBlank() || newConfig.appSecret.isBlank()) {
+            stopOldRuntime();
+            lifecycleStatus = "missing appId/appSecret";
+            LOGGER.error("QQAgent enabled but appId/appSecret are empty; nothing connected");
+            return;
+        }
+
+        Runtime next;
+        try {
+            next = new Runtime(newConfig);
+        } catch (Exception e) {
+            lifecycleStatus = "reload failed (kept old): " + e;
+            LOGGER.error("QQAgent runtime construction failed; keeping old runtime: {}", e.toString());
+            return;
+        }
+
+        Runtime old = runtime;
+        if (old != null) {
+            runtime = null;
+            old.stop();
+            try {
+                // abort() is asynchronous; give the old gateway a moment to release the bot session.
+                Thread.sleep(300L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (stopped) {
+            next.stop();
+            return;
+        }
+        runtime = next;
+        try {
+            next.start();
+        } catch (Exception e) {
+            runtime = null;
+            next.stop();
+            lifecycleStatus = "start failed: " + e;
+            LOGGER.error("QQAgent runtime start failed: {}", e.toString());
+            return;
+        }
+        lifecycleStatus = "running";
+        reloads.incrementAndGet();
+        LOGGER.info("QQAgent started: LLM model={} @ {}, tools={}, allowed groups={}",
+                newConfig.llm.model, newConfig.llm.baseUrl, next.tools.names(),
+                newConfig.allowedGroupOpenIds.isEmpty() ? "ANY (discovery mode)" : newConfig.allowedGroupOpenIds.size());
+    }
+
+    private void stopOldRuntime() {
+        Runtime old = runtime;
+        runtime = null;
+        if (old != null) {
+            old.stop();
+        }
+    }
+
     private void shutdown() {
-        active = false;
-        QQGatewayClient currentGateway = gateway;
-        gateway = null;
-        if (currentGateway != null) {
-            currentGateway.stop();
-        }
-        ThreadPoolExecutor currentExecutor = agentExecutor;
-        agentExecutor = null;
-        if (currentExecutor != null) {
-            currentExecutor.shutdownNow();
-        }
+        stopped = true;
+        lifecycleStatus = "stopped";
+        stopOldRuntime();
+        lifecycleExecutor.shutdownNow();
         LOGGER.info("QQAgent stopped");
     }
 
-    /**
-     * Reads the player count on the server thread and hands the int back to the
-     * waiting agent worker. The server thread only does the O(1) list lookup.
-     */
-    private int onlineCount() throws Exception {
-        CompletableFuture<Integer> result = new CompletableFuture<>();
-        try {
-            server.execute(() -> {
-                try {
-                    result.complete(server.getPlayerList().getPlayers().size());
-                } catch (Throwable t) {
-                    result.completeExceptionally(t);
-                }
-            });
-        } catch (Throwable t) {
-            throw new Exception("Minecraft server is not accepting tasks", t);
-        }
-        return result.get(3, TimeUnit.SECONDS);
-    }
-
-    private void onGroupAt(GroupAtMessage message) {
-        if (!active || agentCore == null) {
+    private void onGroupAt(Runtime source, GroupAtMessage message) {
+        if (source != runtime || !source.active.get()) {
             return;
         }
-        boolean allowed = config.allowedGroupOpenIds.isEmpty()
-                || config.allowedGroupOpenIds.contains(message.groupOpenId());
+        boolean allowed = source.config.allowedGroupOpenIds.isEmpty()
+                || source.config.allowedGroupOpenIds.contains(message.groupOpenId());
         if (!allowed) {
             if (warnedGroups.add(message.groupOpenId())) {
                 LOGGER.info("QQAgent ignores group {}: not in allowedGroupOpenIds", message.groupOpenId());
@@ -188,14 +222,24 @@ public final class QQAgentServer {
             return; // the same group message can be pushed more than once
         }
 
+        String userKey = message.groupOpenId() + "|" + message.memberOpenId();
+        if (!source.rateLimiter.tryAcquire(userKey, message.groupOpenId(), System.nanoTime())) {
+            rateLimited.incrementAndGet();
+            return;
+        }
+
         try {
-            agentExecutor.execute(() -> agentCore.handle(message));
+            source.agentExecutor.execute(() -> source.agentCore.handle(message));
         } catch (RejectedExecutionException e) {
+            queueDropped.incrementAndGet();
             LOGGER.warn("QQAgent worker queue is full; dropping message {}", message.id());
         }
     }
 
-    private void onGroupEvent(String groupOpenId, String eventType) {
+    private void onGroupEvent(Runtime source, String groupOpenId, String eventType) {
+        if (source != runtime) {
+            return;
+        }
         if (discoveredGroups.add(groupOpenId)) {
             LOGGER.info("QQAgent discovered group_openid={} via {}", groupOpenId, eventType);
         } else {
@@ -204,25 +248,117 @@ public final class QQAgentServer {
     }
 
     public String statusText() {
-        QQGatewayClient g = gateway;
-        ThreadPoolExecutor pool = agentExecutor;
+        Runtime rt = runtime;
+        QQAgentConfig shown = rt != null ? rt.config : loadedConfig;
         StringBuilder text = new StringBuilder();
-        text.append("active=").append(active)
-                .append(" | detail=").append(statusDetail)
-                .append(" | gateway=").append(g == null ? "not started" : (g.isConnected() ? "READY" : "connecting"))
-                .append(" | queue=").append(pool == null ? 0 : pool.getQueue().size())
+        text.append("active=").append(rt != null && rt.active.get())
+                .append(" | status=").append(lifecycleStatus)
+                .append(" | gateway=").append(rt == null ? "not started" : (rt.gateway.isConnected() ? "READY" : "connecting"))
+                .append(" | queue=").append(rt == null ? 0 : rt.agentExecutor.getQueue().size())
                 .append(" | groups=").append(discoveredGroups.size())
                 .append(" | allowedGroups=")
-                .append(config.allowedGroupOpenIds.isEmpty() ? "ANY (discovery)" : config.allowedGroupOpenIds.size())
-                .append(" | LLM=").append(config.llm.model).append(" @ ").append(config.llm.baseUrl)
-                .append(" | appIdConfigured=").append(!config.appId.isBlank())
-                .append(" | llmKeyConfigured=").append(!config.llm.apiKey.isBlank());
-        if (g != null && g.lastError() != null && !g.lastError().isBlank()) {
-            text.append(" | lastError=").append(g.lastError());
+                .append(shown == null ? "unknown"
+                        : shown.allowedGroupOpenIds.isEmpty() ? "ANY (discovery)" : shown.allowedGroupOpenIds.size());
+        if (shown != null) {
+            text.append(" | LLM=").append(shown.llm.model).append(" @ ").append(shown.llm.baseUrl)
+                    .append(" | appIdConfigured=").append(!shown.appId.isBlank())
+                    .append(" | llmKeyConfigured=").append(!shown.llm.apiKey.isBlank())
+                    .append(" | agentMaxSteps=").append(shown.agent.maxSteps)
+                    .append(" | agentMaxToolCalls=").append(shown.agent.maxToolCalls);
         }
+        if (rt != null) {
+            text.append(" | tools=").append(rt.tools.names())
+                    .append(" | sessions=").append(rt.conversations.size())
+                    .append(" | rateLimited=").append(rateLimited.get())
+                    .append(" | queueDropped=").append(queueDropped.get());
+            if (rt.gateway.lastError() != null && !rt.gateway.lastError().isBlank()) {
+                text.append(" | lastError=").append(rt.gateway.lastError());
+            }
+        }
+        text.append(" | reloads=").append(reloads.get());
         if (!discoveredGroups.isEmpty()) {
             text.append(" | groupOpenIds=").append(String.join(",", discoveredGroups));
         }
         return text.toString();
+    }
+
+    /** All state that belongs to one loaded config generation. Stopped/replaced on reload. */
+    private final class Runtime {
+        final QQAgentConfig config;
+        final ThreadPoolExecutor agentExecutor;
+        final QQGatewayClient gateway;
+        final AgentCore agentCore;
+        final RateLimiter rateLimiter;
+        final ConversationStore conversations;
+        final ToolRegistry tools;
+        final AtomicBoolean active = new AtomicBoolean(true);
+
+        Runtime(QQAgentConfig config) {
+            this.config = config;
+            this.rateLimiter = new RateLimiter(
+                    config.agent.rateLimit.cooldownSeconds,
+                    config.agent.rateLimit.perUserPerMinute,
+                    config.agent.rateLimit.perGroupPerMinute);
+            this.conversations = new ConversationStore(
+                    config.agent.history.enabled,
+                    config.agent.history.maxMessages,
+                    config.agent.history.ttlSeconds,
+                    config.agent.history.maxSessions);
+
+            List<AgentTool> toolList = new ArrayList<>();
+            if (config.agent.tools.get_server_status) {
+                toolList.add(new ServerStatusTool(serverStartedAtMillis));
+            }
+            if (config.agent.tools.list_players) {
+                toolList.add(new ListPlayersTool());
+            }
+            this.tools = new ToolRegistry(toolList);
+
+            HttpClient qqHttp = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .build();
+            TokenManager tokens = new TokenManager(config, qqHttp);
+            QQApiClient api = new QQApiClient(config, tokens, qqHttp);
+
+            this.agentExecutor = new ThreadPoolExecutor(
+                    1, 1, 0L, TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<>(32),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "QQAgent-Worker");
+                        thread.setDaemon(true);
+                        return thread;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy());
+
+            ToolExecutor toolExecutor = new ToolExecutor(
+                    tools, server, server::execute, Duration.ofSeconds(config.agent.toolTimeoutSeconds));
+            AgentModel model = new OpenAiAgentModel(config.llm);
+            AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent);
+            this.agentCore = new AgentCore(loop, api::sendGroupMessage,
+                    config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints);
+            this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);
+        }
+
+        void start() {
+            gateway.start();
+        }
+
+        void stop() {
+            if (!active.compareAndSet(true, false)) {
+                return;
+            }
+            agentCore.close();
+            gateway.stop();
+            agentExecutor.shutdownNow();
+        }
+
+        private void onGatewayMessage(GroupAtMessage message) {
+            QQAgentServer.this.onGroupAt(this, message);
+        }
+
+        private void onGatewayGroupEvent(String groupOpenId, String eventType) {
+            QQAgentServer.this.onGroupEvent(this, groupOpenId, eventType);
+        }
     }
 }
