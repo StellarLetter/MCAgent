@@ -283,6 +283,80 @@ public final class QQAgentServer {
         }
     }
 
+    /** Summary for {@code /qqagent kb}. */
+    public String knowledgeStatusText(boolean detail) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法查看知识库";
+        }
+        if (rt.knowledge == null) {
+            return "知识库已禁用（config 中 agent.knowledge.enabled=false）";
+        }
+        KnowledgeBaseStore store = rt.knowledge;
+        KnowledgeBaseStore.ReloadReport report = store.lastReport();
+        StringBuilder text = new StringBuilder();
+        text.append("bases=").append(report.bases())
+                .append(" entries=").append(report.entries())
+                .append(" warnings=").append(report.warnings().size())
+                .append(" | requireReadBeforeCommand=").append(store.requireReadBeforeCommand())
+                .append(" | dir=config/qqagent/").append(KnowledgeBaseStore.DIR_NAME);
+        for (KnowledgeBaseStore.Base base : store.bases()) {
+            text.append("\n- ").append(base.id()).append("（").append(base.name()).append("，")
+                    .append(base.role().name().toLowerCase()).append("，")
+                    .append(base.entries().size()).append(" 条）");
+            if (detail && !base.description().isBlank()) {
+                text.append("：").append(base.description());
+            }
+        }
+        if (detail) {
+            int shown = 0;
+            for (String warning : report.warnings()) {
+                if (shown++ >= 8) {
+                    text.append("\n  …其余警告见日志");
+                    break;
+                }
+                text.append("\n  ! ").append(warning);
+            }
+        }
+        return text.toString();
+    }
+
+    /** Queue a knowledge-only reload without reconnecting the QQ gateway. */
+    public boolean requestKnowledgeReload() {
+        Runtime rt = runtime;
+        if (rt == null || rt.knowledge == null) {
+            return false;
+        }
+        try {
+            lifecycleExecutor.execute(() -> {
+                if (rt != runtime || stopped) {
+                    return;
+                }
+                KnowledgeBaseStore.ReloadReport report = rt.knowledge.reload();
+                LOGGER.info("QQAgent knowledge reloaded by command: {}", report.summary());
+            });
+            return true;
+        } catch (RejectedExecutionException e) {
+            return false;
+        }
+    }
+
+    /** Create a new empty knowledge base skeleton; the caller queues a reload. */
+    public KnowledgeBaseStore.CreateResult createKnowledgeBase(String id, String name) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return new KnowledgeBaseStore.CreateResult(false, "QQAgent 未运行，无法创建知识库");
+        }
+        if (rt.knowledge == null) {
+            return new KnowledgeBaseStore.CreateResult(false, "知识库已禁用（agent.knowledge.enabled=false）");
+        }
+        KnowledgeBaseStore.CreateResult result = rt.knowledge.createBase(id, name);
+        if (result.ok() && !requestKnowledgeReload()) {
+            return new KnowledgeBaseStore.CreateResult(false, result.message() + "；但知识库重载未能排队");
+        }
+        return result;
+    }
+
     public String statusText() {
         Runtime rt = runtime;
         QQAgentConfig shown = rt != null ? rt.config : loadedConfig;
@@ -304,6 +378,8 @@ public final class QQAgentServer {
         }
         if (rt != null) {
             text.append(" | tools=").append(rt.tools.names())
+                    .append(" | knowledge=")
+                    .append(rt.knowledge == null ? "disabled" : rt.knowledge.lastReport().summary())
                     .append(" | sessions=").append(rt.conversations.size())
                     .append(" | authAdmins=").append(rt.authStore.adminCount())
                     .append(" | authPending=").append(rt.authStore.pendingCount())
@@ -330,10 +406,16 @@ public final class QQAgentServer {
         final ConversationStore conversations;
         final QQAuthStore authStore;
         final ToolRegistry tools;
+        final KnowledgeBaseStore knowledge;
         final AtomicBoolean active = new AtomicBoolean(true);
 
         Runtime(QQAgentConfig config, QQAgentPrompts.Content prompts) {
             this.config = config;
+            this.knowledge = config.agent.knowledge.enabled
+                    ? new KnowledgeBaseStore(configDir, config.agent.knowledge) : null;
+            if (this.knowledge != null) {
+                LOGGER.info("QQAgent knowledge loaded: {}", this.knowledge.lastReport().summary());
+            }
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
                     config.agent.rateLimit.perUserPerMinute,
@@ -359,12 +441,16 @@ public final class QQAgentServer {
             if (config.agent.tools.request_qq_auth) {
                 toolList.add(new RequestQQAuthTool(authStore));
             }
+            if (this.knowledge != null) {
+                toolList.add(new KnowledgeListTool(this.knowledge));
+                toolList.add(new KnowledgeReadTool(this.knowledge));
+            }
             if (config.agent.tools.execute_game_command) {
                 GameCommandCatalog commandCatalog = new GameCommandCatalog(config.agent.gameCommands);
                 if (commandCatalog.isEmpty()) {
                     LOGGER.warn("QQAgent execute_game_command is enabled but gameCommands.commands is empty; tool not registered");
                 } else {
-                    toolList.add(new ExecuteGameCommandTool(commandCatalog));
+                    toolList.add(new ExecuteGameCommandTool(commandCatalog, this.knowledge));
                 }
             }
             this.tools = new ToolRegistry(toolList);
@@ -389,7 +475,8 @@ public final class QQAgentServer {
             ToolExecutor toolExecutor = new ToolExecutor(
                     tools, server, server::execute, Duration.ofSeconds(config.agent.toolTimeoutSeconds));
             AgentModel model = new OpenAiAgentModel(config.llm);
-            AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts);
+            AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts,
+                    this.knowledge);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints, authStore::roleFor);
             this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);

@@ -1,15 +1,24 @@
 package me.stellarletter.qqagent;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonObject;
 
 class ExecuteGameCommandToolTest {
+    @TempDir
+    Path tempDir;
+
     @Test
     void toolSpecExposesWhitelistDescriptionsAndIds() {
         ExecuteGameCommandTool tool = tool();
@@ -18,6 +27,7 @@ class ExecuteGameCommandToolTest {
         assertEquals("execute_game_command", spec.name());
         assertTrue(spec.description().contains("列出在线玩家"));
         assertTrue(spec.description().contains("sudo"));
+        assertTrue(spec.description().contains("knowledge_read"));
         assertEquals("list", spec.inputSchema()
                 .getAsJsonObject("properties").getAsJsonObject("id")
                 .getAsJsonArray("enum").get(0).getAsString());
@@ -52,13 +62,101 @@ class ExecuteGameCommandToolTest {
         assertThrows(IllegalArgumentException.class, () -> tool.invoke(new JsonObject(), context));
     }
 
+    @Test
+    void commandMayOnlyRunAfterItsEntryWasReadInThisRequest() throws Exception {
+        KnowledgeBaseStore store = knowledge();
+        ExecuteGameCommandTool tool = new ExecuteGameCommandTool(catalog(), store);
+        AgentRequest request = new AgentRequest("message-1", "group-1", "member-1", "小明", "test");
+
+        IllegalArgumentException missing = assertThrows(IllegalArgumentException.class,
+                () -> tool.requireKnowledgeRead("list", request));
+        assertTrue(missing.getMessage().contains("knowledge_read"));
+        assertTrue(missing.getMessage().contains("list"));
+
+        request.knowledge().markRead(store.entry("mc-commands", "list"));
+        assertDoesNotThrow(() -> tool.requireKnowledgeRead("list", request));
+
+        AgentRequest nextTurn = new AgentRequest("message-2", "group-1", "member-1", "小明", "test");
+        assertThrows(IllegalArgumentException.class, () -> tool.requireKnowledgeRead("list", nextTurn));
+    }
+
+    @Test
+    void missingKnowledgeEntryBlocksCommandAndExecuteNeedsInnerEntry() throws Exception {
+        KnowledgeBaseStore store = knowledge();
+        ExecuteGameCommandTool tool = new ExecuteGameCommandTool(catalog(), store);
+        AgentRequest request = new AgentRequest("message-1", "group-1", "member-1", "小明", "test");
+
+        IllegalArgumentException absent = assertThrows(IllegalArgumentException.class,
+                () -> tool.requireKnowledgeRead("give @s stone", request));
+        assertTrue(absent.getMessage().contains("缺少条目"));
+
+        IllegalArgumentException execute = assertThrows(IllegalArgumentException.class,
+                () -> tool.requireKnowledgeRead("execute as @a run give @s stone", request));
+        assertTrue(execute.getMessage().contains("execute"));
+
+        request.knowledge().markRead(store.entry("mc-commands", "execute"));
+        IllegalArgumentException inner = assertThrows(IllegalArgumentException.class,
+                () -> tool.requireKnowledgeRead("execute as @a run list", request));
+        assertTrue(inner.getMessage().contains("list"));
+        request.knowledge().markRead(store.entry("mc-commands", "list"));
+        assertDoesNotThrow(() -> tool.requireKnowledgeRead("execute as @a run list", request));
+    }
+
+    @Test
+    void worldEditDoubleSlashCommandUsesItsOwnEntry() throws Exception {
+        KnowledgeBaseStore store = knowledge();
+        ExecuteGameCommandTool tool = new ExecuteGameCommandTool(catalog(), store);
+        AgentRequest request = new AgentRequest("message-1", "group-1", "member-1", "小明", "test");
+
+        assertThrows(IllegalArgumentException.class, () -> tool.requireKnowledgeRead("//set stone", request));
+        request.knowledge().markRead(store.entry("mc-commands", "//set"));
+        assertDoesNotThrow(() -> tool.requireKnowledgeRead("//set stone", request));
+    }
+
+    private KnowledgeBaseStore knowledge() throws Exception {
+        Path kb = tempDir.resolve("qqagent/kb/mc-commands");
+        Files.createDirectories(kb);
+        Files.writeString(kb.resolve("base.json"),
+                "{\"name\":\"我的世界游戏指令\",\"description\":\"测试\",\"role\":\"commands\"}",
+                StandardCharsets.UTF_8);
+        Files.writeString(kb.resolve("list.md"), """
+                ---
+                id: list
+                title: /list
+                command: list
+                ---
+                列出在线玩家。
+                """, StandardCharsets.UTF_8);
+        Files.writeString(kb.resolve("execute.md"), """
+                ---
+                id: execute
+                title: /execute
+                command: execute
+                ---
+                执行内部命令。
+                """, StandardCharsets.UTF_8);
+        Files.writeString(kb.resolve("set.md"), """
+                ---
+                id: //set
+                title: //set
+                command: //set
+                ---
+                设置方块。
+                """, StandardCharsets.UTF_8);
+        return new KnowledgeBaseStore(tempDir, new QQAgentConfig.Knowledge());
+    }
+
     private static ExecuteGameCommandTool tool() {
+        return new ExecuteGameCommandTool(catalog());
+    }
+
+    private static GameCommandCatalog catalog() {
         QQAgentConfig.GameCommands config = new QQAgentConfig.GameCommands();
         QQAgentConfig.GameCommand list = new QQAgentConfig.GameCommand();
         list.id = "list";
         list.description = "列出在线玩家";
         list.command = "list";
         config.commands.add(list);
-        return new ExecuteGameCommandTool(new GameCommandCatalog(config));
+        return new GameCommandCatalog(config);
     }
 }

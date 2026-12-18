@@ -110,6 +110,16 @@ class GameCommandCatalogTest {
                 """));
     }
 
+    @Test
+    void preservesWorldEditDoubleSlashCommands() {
+        GameCommandCatalog catalog = catalog("""
+                {"commands":[{"id":"weset","description":"设置方块","command":"//set stone"},
+                             {"id":"slashlist","description":"列表","command":"/list"}]}
+                """);
+        assertEquals("//set stone", catalog.render("weset", new JsonObject()));
+        assertEquals("list", catalog.render("slashlist", new JsonObject()));
+    }
+
     private static GameCommandCatalog catalog(String json) {
         QQAgentConfig.GameCommands config = new Gson().fromJson(json, QQAgentConfig.GameCommands.class);
         return new GameCommandCatalog(config);

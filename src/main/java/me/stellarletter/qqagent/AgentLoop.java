@@ -14,16 +14,24 @@ public final class AgentLoop {
     private final ConversationStore conversations;
     private final QQAgentConfig.Agent config;
     private final QQAgentPrompts.Content prompts;
+    private final KnowledgeBaseStore knowledge;
 
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
                      QQAgentPrompts.Content prompts) {
+        this(model, tools, toolInvoker, conversations, config, prompts, null);
+    }
+
+    public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
+                     ConversationStore conversations, QQAgentConfig.Agent config,
+                     QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge) {
         this.model = model;
         this.tools = tools;
         this.toolInvoker = toolInvoker;
         this.conversations = conversations;
         this.config = config;
         this.prompts = prompts;
+        this.knowledge = knowledge;
     }
 
     public String run(AgentRequest request) throws Exception {
@@ -32,6 +40,10 @@ public final class AgentLoop {
 
         List<JsonObject> messages = new ArrayList<>();
         String systemPrompt = prompts.systemPrompt();
+        if (knowledge != null) {
+            knowledge.refreshIfChanged();
+            systemPrompt = systemPrompt + "\n\n" + knowledge.promptCatalog();
+        }
         String identityNote;
         if (request.authRole() != null) {
             String sudoNote = request.sudo()

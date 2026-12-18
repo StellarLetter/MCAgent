@@ -63,6 +63,19 @@ public final class QQAgentConfig {
         public RateLimit rateLimit = new RateLimit();
         public Tools tools = new Tools();
         public GameCommands gameCommands = new GameCommands();
+        public Knowledge knowledge = new Knowledge();
+    }
+
+    /**
+     * Progressive-disclosure knowledge base under {@code config/qqagent/kb}.
+     * Editing files there and calling knowledge_list/read again (or the next QQ
+     * message when autoReload=true) applies the new snapshot without a restart.
+     */
+    public static final class Knowledge {
+        public boolean enabled = true;
+        public boolean requireReadBeforeCommand = true;
+        public boolean autoReload = true;
+        public int maxEntryChars = 6000;
     }
 
     public static final class History {
@@ -171,6 +184,10 @@ public final class QQAgentConfig {
         if (agent.gameCommands.commands == null) {
             agent.gameCommands.commands = new ArrayList<>();
         }
+        if (agent.knowledge == null) {
+            agent.knowledge = new Knowledge();
+        }
+        agent.knowledge.maxEntryChars = clamp(agent.knowledge.maxEntryChars, 500, 20000);
         agent.maxSteps = clamp(agent.maxSteps, 1, 8);
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);

@@ -179,8 +179,11 @@ final class GameCommandCatalog {
         String id = config.id == null ? "" : config.id.trim();
         String description = config.description == null ? "" : config.description.trim();
         String template = config.command == null ? "" : config.command.trim();
-        while (template.startsWith("/")) {
-            template = template.substring(1).trim();
+        // Keep WorldEdit-style //commands intact; strip only ordinary leading slashes.
+        if (!template.startsWith("//")) {
+            while (template.startsWith("/")) {
+                template = template.substring(1).trim();
+            }
         }
         if (id.isBlank() || !ARG_NAME.matcher(id).matches()) {
             throw new IllegalArgumentException("game command id must match [A-Za-z_][A-Za-z0-9_]*");

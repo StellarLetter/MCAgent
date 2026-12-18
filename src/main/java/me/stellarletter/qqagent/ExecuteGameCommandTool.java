@@ -23,9 +23,15 @@ public final class ExecuteGameCommandTool implements AgentTool {
     private static final int MAX_OUTPUT_CHARS = 4000;
 
     private final GameCommandCatalog catalog;
+    private final KnowledgeBaseStore knowledge;
 
     public ExecuteGameCommandTool(GameCommandCatalog catalog) {
+        this(catalog, null);
+    }
+
+    public ExecuteGameCommandTool(GameCommandCatalog catalog, KnowledgeBaseStore knowledge) {
         this.catalog = catalog;
+        this.knowledge = knowledge;
     }
 
     @Override
@@ -51,7 +57,7 @@ public final class ExecuteGameCommandTool implements AgentTool {
 
         JsonObject command = new JsonObject();
         command.addProperty("type", "string");
-        command.addProperty("description", "仅本轮系统备注明确写明 sudo 授权=已使用时可用：完整的 Minecraft 命令（不含前导斜杠）。与 id 二选一。");
+        command.addProperty("description", "仅本轮系统备注明确写明 sudo 授权=已使用时可用：完整 Minecraft 命令文本（与游戏聊天输入一致，可带 / 前缀；WorldEdit 的 // 开头命令保留双斜杠）。与 id 二选一。");
         properties.add("command", command);
 
         schema.add("properties", properties);
@@ -59,7 +65,9 @@ public final class ExecuteGameCommandTool implements AgentTool {
 
         String description = catalog.describeForModel()
                 + "\n正常只填 id（白名单命令）。只有系统身份备注明确写明本轮 sudo 授权=已使用且发言者已认证时，"
-                + "才能改用 command 字段提交完整白名单外命令；id 与 command 二选一。";
+                + "才能改用 command 字段提交完整白名单外命令；id 与 command 二选一。"
+                + "\n服务端要求：执行任何指令（白名单或 sudo）前，本轮必须先调用 knowledge_read 读取 mc-commands 中该指令条目；"
+                + "execute ... run ... 还要读取 run 后的内部指令条目，否则会被拒绝。";
         return new ToolSpec("execute_game_command", description, schema, false);
     }
 
@@ -97,6 +105,8 @@ public final class ExecuteGameCommandTool implements AgentTool {
             mode = "whitelist";
         }
 
+        requireKnowledgeRead(command, context.request());
+
         MinecraftServer server = context.server();
         CommandSourceStack baseSource = server.createCommandSourceStack();
         if (baseSource == null) {
@@ -133,10 +143,38 @@ public final class ExecuteGameCommandTool implements AgentTool {
         return data;
     }
 
+    /**
+     * Every command root used this turn must have a command entry read in this
+     * request. execute/return wrappers additionally require the inner command's
+     * entry. The knowledge base is the source of truth; a missing entry blocks
+     * the command (add an entry and reload to allow it).
+     */
+    void requireKnowledgeRead(String command, AgentRequest request) {
+        if (knowledge == null || !knowledge.requireReadBeforeCommand()) {
+            return;
+        }
+        for (String root : CommandRoots.requiredRoots(command)) {
+            if (request.knowledge().hasReadCommand(root)) {
+                continue;
+            }
+            KnowledgeBaseStore.CommandMatch match = knowledge.commandMatch(root);
+            if (match == null) {
+                throw new IllegalArgumentException("指令 " + root
+                        + " 在知识库 mc-commands 中缺少条目，不能执行；请管理员补充该指令条目并重载知识库");
+            }
+            throw new IllegalArgumentException("执行指令 " + root + " 前必须先调用 knowledge_read(kb=\""
+                    + match.baseId() + "\", id=\"" + match.entryId() + "\") 读取该指令条目（本轮有效）");
+        }
+    }
+
     private static String normalizeSudoCommand(String raw) {
         String command = raw.trim();
-        while (command.startsWith("/")) {
-            command = command.substring(1).trim();
+        // WorldEdit double-slash commands ("//set") must keep both slashes:
+        // the server strips exactly one slash before dispatching the literal.
+        if (!command.startsWith("//")) {
+            while (command.startsWith("/")) {
+                command = command.substring(1).trim();
+            }
         }
         if (command.isBlank()) {
             throw new IllegalArgumentException("sudo command is empty");
