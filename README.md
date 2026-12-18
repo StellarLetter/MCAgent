@@ -2,6 +2,8 @@
 
 Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
+> 下一阶段 Agent 框架方案（v0.2）：[docs/agent-framework.md](docs/agent-framework.md)
+
 1. 通过**独立 QQ 机器人**的官方 Bot API（WebSocket）接收 `GROUP_AT_MESSAGE_CREATE`；
 2. 把 @ 消息交给一个 OpenAI 兼容的大模型；
 3. 模型只判断两类意图：
