@@ -5,7 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -60,6 +62,7 @@ public final class QQAgentConfig {
         public History history = new History();
         public RateLimit rateLimit = new RateLimit();
         public Tools tools = new Tools();
+        public GameCommands gameCommands = new GameCommands();
     }
 
     public static final class History {
@@ -78,6 +81,33 @@ public final class QQAgentConfig {
     public static final class Tools {
         public boolean get_server_status = true;
         public boolean list_players = true;
+        public boolean execute_game_command = false;
+    }
+
+    /**
+     * Whitelist for execute_game_command. Every command template starts with a
+     * fixed literal command name; the model may only choose an id and supply
+     * validated placeholder values, never an arbitrary console command.
+     */
+    public static final class GameCommands {
+        public List<GameCommand> commands = new ArrayList<>();
+    }
+
+    public static final class GameCommand {
+        public String id = "";
+        public String description = "";
+        public String command = "";
+        public Map<String, GameCommandArg> arguments = new LinkedHashMap<>();
+    }
+
+    public static final class GameCommandArg {
+        public String description = "";
+        public String type = "string";
+        public int minLength = 0;
+        public int maxLength = 200;
+        public Double min;
+        public Double max;
+        public String pattern = "";
     }
 
     public static QQAgentConfig defaults() {
@@ -133,6 +163,12 @@ public final class QQAgentConfig {
         }
         if (agent.tools == null) {
             agent.tools = new Tools();
+        }
+        if (agent.gameCommands == null) {
+            agent.gameCommands = new GameCommands();
+        }
+        if (agent.gameCommands.commands == null) {
+            agent.gameCommands.commands = new ArrayList<>();
         }
         agent.maxSteps = clamp(agent.maxSteps, 1, 8);
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);

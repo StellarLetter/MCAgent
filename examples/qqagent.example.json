@@ -31,7 +31,35 @@
     },
     "tools": {
       "get_server_status": true,
-      "list_players": true
+      "list_players": true,
+      "execute_game_command": true
+    },
+    "gameCommands": {
+      "commands": [
+        {
+          "id": "list",
+          "description": "列出当前在线玩家",
+          "command": "list"
+        },
+        {
+          "id": "say",
+          "description": "向全服广播一条消息",
+          "command": "say {message}",
+          "arguments": {
+            "message": {
+              "description": "广播内容",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        },
+        {
+          "id": "time_query",
+          "description": "查询当前世界时间",
+          "command": "time query daytime"
+        }
+      ]
     }
   }
 }

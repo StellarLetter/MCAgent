@@ -116,12 +116,14 @@ public final class QQAgentServer {
         }
         lifecycleStatus = "reloading (" + reason + ")";
         QQAgentConfig newConfig;
+        QQAgentPrompts.Content newPrompts;
         try {
             newConfig = QQAgentConfig.load(configDir);
+            newPrompts = QQAgentPrompts.load(configDir);
         } catch (Exception e) {
-            // Keep the old runtime: a typo in the config file should not take the bot offline.
-            lifecycleStatus = "reload failed (kept old): " + e.getMessage();
-            LOGGER.error("QQAgent reload config load failed; keeping old runtime: {}", e.toString());
+            // Keep the old runtime: a typo in the config/prompt files should not take the bot offline.
+            lifecycleStatus = (runtime == null ? "start failed: " : "reload failed (kept old): ") + e.getMessage();
+            LOGGER.error("QQAgent reload config/prompt load failed; keeping old runtime: {}", e.toString());
             return;
         }
         loadedConfig = newConfig;
@@ -141,9 +143,9 @@ public final class QQAgentServer {
 
         Runtime next;
         try {
-            next = new Runtime(newConfig);
+            next = new Runtime(newConfig, newPrompts);
         } catch (Exception e) {
-            lifecycleStatus = "reload failed (kept old): " + e;
+            lifecycleStatus = (runtime == null ? "start failed: " : "reload failed (kept old): ") + e;
             LOGGER.error("QQAgent runtime construction failed; keeping old runtime: {}", e.toString());
             return;
         }
@@ -303,7 +305,7 @@ public final class QQAgentServer {
         final ToolRegistry tools;
         final AtomicBoolean active = new AtomicBoolean(true);
 
-        Runtime(QQAgentConfig config) {
+        Runtime(QQAgentConfig config, QQAgentPrompts.Content prompts) {
             this.config = config;
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
@@ -321,6 +323,14 @@ public final class QQAgentServer {
             }
             if (config.agent.tools.list_players) {
                 toolList.add(new ListPlayersTool());
+            }
+            if (config.agent.tools.execute_game_command) {
+                GameCommandCatalog commandCatalog = new GameCommandCatalog(config.agent.gameCommands);
+                if (commandCatalog.isEmpty()) {
+                    LOGGER.warn("QQAgent execute_game_command is enabled but gameCommands.commands is empty; tool not registered");
+                } else {
+                    toolList.add(new ExecuteGameCommandTool(commandCatalog));
+                }
             }
             this.tools = new ToolRegistry(toolList);
 
@@ -344,7 +354,7 @@ public final class QQAgentServer {
             ToolExecutor toolExecutor = new ToolExecutor(
                     tools, server, server::execute, Duration.ofSeconds(config.agent.toolTimeoutSeconds));
             AgentModel model = new OpenAiAgentModel(config.llm);
-            AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent);
+            AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints);
             this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);

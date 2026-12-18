@@ -77,6 +77,9 @@ public final class ToolExecutor implements ToolInvoker {
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             LOGGER.warn("QQAgent tool {} failed: {}", call.name(), cause.toString());
+            if (cause instanceof IllegalArgumentException) {
+                return ToolResult.error("invalid arguments: " + cause.getMessage());
+            }
             return ToolResult.error("tool execution failed");
         } catch (Exception e) {
             LOGGER.warn("QQAgent tool {} failed: {}", call.name(), e.toString());

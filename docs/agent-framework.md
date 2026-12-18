@@ -1,7 +1,7 @@
 # QQAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：已实现为 QQAgent 0.2.0（2026-12-18）；本文保留设计过程，实际行为见 [README](../README.md)。
+> 状态：已实现为 QQAgent 0.3.0（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3 的提示词/游戏指令增补见末节。实际行为见 [README](../README.md)。
 > 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
@@ -351,5 +351,14 @@ v0.2 的安全性依赖“工具面小”：
 
 - 本方案是 [服务端mod实现QQ机器人可行性研究](../../../docs/服务端mod实现QQ机器人可行性研究.md) 的实现层细化；
 - 仍使用独立 QQ 机器人、官方 Bot API、被动回复；
-- 仍不处理群全量消息、主动消息、媒体、白名单/远程管理；
-- 不需要 DSH 或其他外部 agent 进程；如果以后需要 DSH 的复杂 Agent 能力，可把本 mod 当作游戏侧工具/信息提供方，另做桥接，不改变这里的只读工具边界。
+- 仍不处理群全量消息、主动消息、媒体；
+- 不需要 DSH 或其他外部 agent 进程；如果以后需要 DSH 的复杂 Agent 能力，可把本 mod 当作游戏侧工具/信息提供方，另做桥接。
+
+## 16. v0.3 增补：提示词文件与 execute_game_command
+
+- **提示词独立**：系统提示词在 `config/qqagent/system-prompt.txt`，用户消息模板在 `config/qqagent/user-message.txt`（支持 `{nickname}`、`{message}`，必须包含 `{message}`）。文件缺失时生成默认内容；`/qqagent reload` 会重新读取；解析/读取失败时保留旧 runtime。
+- **新增工具**：`execute_game_command(id, arguments)`，只在 `agent.tools.execute_game_command=true` 且 `agent.gameCommands.commands` 非空时注册；默认关闭。
+- **配置白名单**：每个 `agent.gameCommands.commands[]` 包含 `id`、`description`、`command` 模板和可选的 `arguments` 定义（`type=string|integer|number|boolean`，以及长度/范围/正则约束）。模型只能选 id、提供参数值；命令模板的命令根必须是字面量。
+- **执行**：工具在 server thread 上调用 `server.getCommands().performPrefixedCommand(...)`，以服务端 console 权限执行固定模板，并通过捕获的 `CommandSource`/`CommandResultCallback` 返回 success/output；工具自身不把命令字符串交给模型拼装。
+- **限制**：没有管理员 OpenID、二次确认、回滚或权限分级；白名单中的命令必须由管理端审查后添加。当前本地测试配置只启用 `list`、`time_query` 两个只读命令，`say` 等示例放在文档/示例配置中，需要时再显式加入。
+- **调度注意**：命令同步运行在 Minecraft 主线程；不要放 `stop`、`save-all`、`execute`、`function` 或长耗时命令。工具超时只停止 agent 等待，不能中断已在主线程执行的命令。

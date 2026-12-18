@@ -15,6 +15,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 class AgentLoopTest {
+    private static final QQAgentPrompts.Content PROMPTS =
+            new QQAgentPrompts.Content("system test", "群友「{nickname}」说：{message}");
+
     @Test
     void answerWithoutToolsAndStoresHistory() throws Exception {
         List<List<JsonObject>> requests = new ArrayList<>();
@@ -28,6 +31,7 @@ class AgentLoopTest {
         assertEquals("你好，我在。", reply);
         assertEquals(1, requests.size());
         assertEquals("system", requests.get(0).get(0).get("role").getAsString());
+        assertEquals("system test", requests.get(0).get(0).get("content").getAsString());
         assertEquals("user", requests.get(0).get(requests.get(0).size() - 1).get("role").getAsString());
         assertTrue(requests.get(0).get(requests.get(0).size() - 1).get("content").getAsString().contains("在线几个人"));
     }
@@ -100,7 +104,7 @@ class AgentLoopTest {
         };
         ConversationStore conversations = new ConversationStore(true, 8, 600, 256);
         AgentLoop loop = new AgentLoop(model, registry(), (call, request) -> ToolResult.ok(new JsonObject()),
-                conversations, policy(4, 4));
+                conversations, policy(4, 4), PROMPTS);
 
         loop.run(request());
         loop.run(request());
@@ -113,7 +117,7 @@ class AgentLoopTest {
     private static AgentLoop loop(AgentModel model, ToolInvoker invoker, QQAgentConfig.Agent policy) {
         return new AgentLoop(model, registry(), invoker, new ConversationStore(
                 policy.history.enabled, policy.history.maxMessages, policy.history.ttlSeconds,
-                policy.history.maxSessions), policy);
+                policy.history.maxSessions), policy, PROMPTS);
     }
 
     private static ToolRegistry registry() {

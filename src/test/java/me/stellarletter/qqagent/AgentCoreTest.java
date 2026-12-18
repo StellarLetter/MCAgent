@@ -64,7 +64,8 @@ class AgentCoreTest {
         QQAgentConfig.Agent policy = new QQAgentConfig.Agent();
         AgentLoop loop = new AgentLoop(model, registry,
                 invoker == null ? (call, request) -> ToolResult.ok(new JsonObject()) : invoker,
-                new ConversationStore(true, 8, 600, 256), policy);
+                new ConversationStore(true, 8, 600, 256), policy,
+                new QQAgentPrompts.Content("system test", "群友「{nickname}」说：{message}"));
         return new AgentCore(loop, sender, 1000, 160);
     }
 
