@@ -111,7 +111,9 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 本机（Windows）现有日志能证明至少部分出向 HTTPS 可用，例如 ZstdNet 的 premium 验证成功访问了 `sessionserver.mojang.com`；但这是**本机/本地测试服**的证据，不能证明云服到 `bots.qq.com`、`api.sgroup.qq.com` 的 443/WSS 也可用。SkinsRestorer 访问 `api.github.com` 失败也不代表整体出口被封（本机 hosts 另有 GitHub 映射）。
 
-结论：看其它 mod 的日志只能得到“存在外网 HTTPS 出向”的弱证据；QQ 的域名、IP 白名单、WSS 是否放行，最终要看 `QQAgent` 在云服启动后的日志和 `/qqagent status`。本模组的网关连接失败会把错误摘要放进 `lastError`，这是最直接的验证。
+2026-12-18 读取云服 `logs/latest.log`：SkinsRestorer 15.12.7 启动时版本检查成功（`This is the latest version!`），而同一版本在本机日志中因 `api.github.com` 失败。这说明**云服至少有到 GitHub 的 HTTPS 出向**；但仍未验证 QQ 的 token/REST/WSS 域名，也未验证平台 IP 白名单。
+
+结论：看其它 mod 的日志可以得到“存在外网 HTTPS 出向”的较强证据，但不能证明 QQ 的域名、IP 白名单、WSS 是否放行。最终要看 `QQAgent` 在云服启动后的日志和 `/qqagent status`；本模组的网关连接失败会把错误摘要放进 `lastError`，这是最直接的验证。
 
 ## 类似实现（2026-12-18 检索）
 
