@@ -38,6 +38,7 @@ mc-commands/gamemode.md
 mc-commands/gamerule.md
 mc-commands/give.md
 mc-commands/help.md
+mc-commands/invite-as.md
 mc-commands/invite.md
 mc-commands/item.md
 mc-commands/jfr.md
