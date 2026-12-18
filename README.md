@@ -115,6 +115,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 产物：`build/libs/QQAgent-0.2.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
+- 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
 - 正式服只在明确授权后部署；部署后需要重启服务器才会加载新 mod。
 - 首次启动后编辑 `config/qqagent.json`，填好凭据/模型后再用 `/qqagent reload` 或重启。
 
