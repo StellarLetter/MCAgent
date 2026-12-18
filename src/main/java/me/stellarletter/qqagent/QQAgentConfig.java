@@ -96,6 +96,7 @@ public final class QQAgentConfig {
         public boolean list_players = true;
         public boolean execute_game_command = false;
         public boolean request_qq_auth = true;
+        public boolean request_qq_bind = true;
     }
 
     /**

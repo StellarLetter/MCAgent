@@ -83,6 +83,29 @@ class AgentCoreTest {
         assertEquals(1, requests.size());
         assertTrue(requests.get(0).stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
                 && message.get("content").getAsString().contains("尚未通过服务端控制台认证")));
+        assertTrue(requests.get(0).stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("未绑定 Minecraft 游戏账号")));
+    }
+
+    @Test
+    void boundPlayersAreIncludedInIdentityNote() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        QQBindStore.Binding binding = new QQBindStore.Binding("group-1", "member-1", "小明",
+                java.util.UUID.fromString("00000000-0000-0000-0000-00000000000a"), "Steve", 1L);
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null, (group, member) -> List.of(binding));
+
+        core.handle(MESSAGE);
+
+        assertEquals(1, requests.size());
+        assertTrue(requests.get(0).stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("已绑定 Minecraft 游戏账号：「Steve」")));
+        // Binding must never be presented as a permission grant.
+        assertTrue(requests.get(0).stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("不授予 OP、sudo 或任何游戏权限")));
     }
 
     @Test
@@ -114,6 +137,12 @@ class AgentCoreTest {
 
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender,
                                   BiFunction<String, String, QQAuthRole> authRoles) {
+        return core(model, invoker, sender, authRoles, (group, member) -> List.of());
+    }
+
+    private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender,
+                                  BiFunction<String, String, QQAuthRole> authRoles,
+                                  BiFunction<String, String, List<QQBindStore.Binding>> bindings) {
         AgentTool tool = new AgentTool() {
             @Override
             public ToolSpec spec() {
@@ -131,7 +160,7 @@ class AgentCoreTest {
                 invoker == null ? (call, request) -> ToolResult.ok(new JsonObject()) : invoker,
                 new ConversationStore(true, 8, 600, 256), policy,
                 new QQAgentPrompts.Content("system test", "群友「{nickname}」说：{message}"));
-        return new AgentCore(loop, sender, 1000, 160, authRoles);
+        return new AgentCore(loop, sender, 1000, 160, authRoles, bindings);
     }
 
     private static List<JsonObject> snapshot(List<JsonObject> messages) {

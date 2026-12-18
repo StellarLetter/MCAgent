@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -262,6 +263,9 @@ public final class QQAgentServer {
     public record AuthApprovalResult(boolean ok, String message) {
     }
 
+    public record BindResult(boolean ok, String message) {
+    }
+
     /** Called by the console-only /qqagent auth command. */
     public AuthApprovalResult approveAuth(String receipt, QQAuthRole role) {
         Runtime rt = runtime;
@@ -280,6 +284,29 @@ public final class QQAgentServer {
             return new AuthApprovalResult(true, message);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return new AuthApprovalResult(false, "认证失败：" + e.getMessage());
+        }
+    }
+
+    /** Called by the in-game /qqagent bind command on behalf of the executing player. */
+    public BindResult bindQQ(String receipt, UUID playerUuid, String playerName) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return new BindResult(false, "QQAgent 未运行，无法完成绑定");
+        }
+        try {
+            QQBindStore.Approval approval = rt.bindStore.bind(receipt, playerUuid, playerName);
+            LOGGER.info("QQAgent bound Minecraft player {} ({}) to QQ member {} in group {}",
+                    approval.playerName(), approval.playerUuid(),
+                    approval.memberOpenId(), approval.groupOpenId());
+            String message = "已将你的 Minecraft 账号「" + approval.playerName() + "」绑定到 QQ 用户「"
+                    + approval.nickname() + "」（群 " + approval.groupOpenId()
+                    + "，成员 " + approval.memberOpenId() + "）。";
+            if (approval.replaced()) {
+                message += "（覆盖了该游戏账号原有的 QQ 绑定）";
+            }
+            return new BindResult(true, message);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return new BindResult(false, "绑定失败：" + e.getMessage());
         }
     }
 
@@ -383,6 +410,8 @@ public final class QQAgentServer {
                     .append(" | sessions=").append(rt.conversations.size())
                     .append(" | authAdmins=").append(rt.authStore.adminCount())
                     .append(" | authPending=").append(rt.authStore.pendingCount())
+                    .append(" | bindings=").append(rt.bindStore.count())
+                    .append(" | bindPending=").append(rt.bindStore.pendingCount())
                     .append(" | rateLimited=").append(rateLimited.get())
                     .append(" | queueDropped=").append(queueDropped.get());
             if (rt.gateway.lastError() != null && !rt.gateway.lastError().isBlank()) {
@@ -405,6 +434,7 @@ public final class QQAgentServer {
         final RateLimiter rateLimiter;
         final ConversationStore conversations;
         final QQAuthStore authStore;
+        final QQBindStore bindStore;
         final ToolRegistry tools;
         final KnowledgeBaseStore knowledge;
         final AtomicBoolean active = new AtomicBoolean(true);
@@ -430,6 +460,11 @@ public final class QQAgentServer {
             } catch (Exception e) {
                 throw new IllegalStateException("cannot load QQ auth store: " + e.getMessage(), e);
             }
+            try {
+                this.bindStore = QQBindStore.load(configDir);
+            } catch (Exception e) {
+                throw new IllegalStateException("cannot load QQ bind store: " + e.getMessage(), e);
+            }
 
             List<AgentTool> toolList = new ArrayList<>();
             if (config.agent.tools.get_server_status) {
@@ -440,6 +475,9 @@ public final class QQAgentServer {
             }
             if (config.agent.tools.request_qq_auth) {
                 toolList.add(new RequestQQAuthTool(authStore));
+            }
+            if (config.agent.tools.request_qq_bind) {
+                toolList.add(new RequestQQBindTool(bindStore));
             }
             if (this.knowledge != null) {
                 toolList.add(new KnowledgeListTool(this.knowledge));
@@ -478,7 +516,8 @@ public final class QQAgentServer {
             AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts,
                     this.knowledge);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
-                    config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints, authStore::roleFor);
+                    config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints,
+                    authStore::roleFor, bindStore::bindingsFor);
             this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);
         }
 

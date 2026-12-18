@@ -3,7 +3,7 @@
   "id": "qqagent",
   "version": "${version}",
   "name": "QQAgent",
-  "description": "Lightweight server-side QQ group agent: official QQ Bot API + native tool-calling LLM, file-based prompts, progressive-disclosure hot-reloadable knowledge bases (game knowledge, per-command entries required before execution, server knowledge), read-only server tools, whitelisted game commands, console-approved QQ authentication with per-turn /sudo authorization, short-term memory, rate limits, and live reload.",
+  "description": "Lightweight server-side QQ group agent: official QQ Bot API + native tool-calling LLM, file-based prompts, progressive-disclosure hot-reloadable knowledge bases (game knowledge, per-command entries required before execution, server knowledge), read-only server tools, whitelisted game commands, console-approved QQ authentication with per-turn /sudo authorization, in-game player-approved QQ-to-Minecraft account binding, short-term memory, rate limits, and live reload.",
   "authors": ["cosmos"],
   "contact": {},
   "license": "MIT",

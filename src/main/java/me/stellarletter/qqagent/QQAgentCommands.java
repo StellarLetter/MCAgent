@@ -12,12 +12,17 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.PermissionProviderCheck;
 import net.minecraft.server.permissions.Permissions;
 
-/** {@code /qqagent status}, restricted to GAMEMASTERS (OP level 2 and above). */
+/**
+ * {@code /qqagent} command tree. Management subcommands require GAMEMASTERS
+ * (OP level 2+), {@code auth} is console/RCON-only, and {@code bind} must be
+ * run by the in-game player who wants to bind their account (no OP needed).
+ */
 public final class QQAgentCommands {
     private static final PermissionCheck MANAGE_CHECK =
             new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER);
@@ -40,6 +45,16 @@ public final class QQAgentCommands {
         return isConsoleSource(source);
     }, false);
 
+    /**
+     * Only a real in-game player can bind: console/RCON/command blocks have no
+     * Minecraft account of their own. Ordinary players (no OP) are allowed.
+     * Must stay wrapped by Fabric's PermissionPredicates.custom.
+     */
+    static final Predicate<CommandSourceStack> PLAYER_ONLY = PermissionPredicates.custom(context -> {
+        CommandSourceStack source = context.get(PermissionContext.COMMAND_SOURCE_STACK);
+        return source != null && source.isPlayer() && source.getPlayer() != null;
+    }, false);
+
     private static boolean isConsoleSource(CommandSourceStack source) {
         if (source == null) {
             return false;
@@ -57,10 +72,14 @@ public final class QQAgentCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("qqagent")
-                .requires(MANAGE)
-                .then(Commands.literal("status").executes(QQAgentCommands::status))
-                .then(Commands.literal("reload").executes(QQAgentCommands::reload))
+                .then(Commands.literal("status")
+                        .requires(MANAGE)
+                        .executes(QQAgentCommands::status))
+                .then(Commands.literal("reload")
+                        .requires(MANAGE)
+                        .executes(QQAgentCommands::reload))
                 .then(Commands.literal("kb")
+                        .requires(MANAGE)
                         .executes(context -> kbStatus(context, false))
                         .then(Commands.literal("list").executes(context -> kbStatus(context, true)))
                         .then(Commands.literal("reload").executes(QQAgentCommands::kbReload))
@@ -76,20 +95,69 @@ public final class QQAgentCommands {
                                 .then(Commands.argument("role", StringArgument.word())
                                         .executes(context -> auth(context,
                                                 StringArgument.getString(context, "role"))))))
+                .then(Commands.literal("bind")
+                        .requires(PLAYER_ONLY)
+                        .executes(QQAgentCommands::bindUsage)
+                        .then(Commands.argument("code", StringArgument.word())
+                                .executes(QQAgentCommands::bind)))
                 .executes(QQAgentCommands::usage));
     }
 
     private static int usage(CommandContext<CommandSourceStack> context) {
-        String text = CONSOLE_ONLY.test(context.getSource())
-                ? "用法：/qqagent status | reload | kb [list|reload|create <id> <名称>] | auth <回执号> [owner|admin]"
-                : "用法：/qqagent status | reload | kb [list|reload|create <id> <名称>]";
-        reply(context.getSource(), text);
+        CommandSourceStack source = context.getSource();
+        StringBuilder text = new StringBuilder();
+        if (PLAYER_ONLY.test(source)) {
+            text.append("/qqagent bind <回执号>");
+        }
+        if (MANAGE.test(source)) {
+            if (!text.isEmpty()) {
+                text.append(" | ");
+            }
+            text.append("/qqagent status | reload | kb [list|reload|create <id> <名称>]");
+        }
+        if (CONSOLE_ONLY.test(source)) {
+            if (!text.isEmpty()) {
+                text.append(" | ");
+            }
+            text.append("/qqagent auth <回执号> [owner|admin]");
+        }
+        if (text.isEmpty()) {
+            text.append("没有可用子命令");
+        }
+        reply(source, "用法：" + text);
         return 1;
     }
 
     private static int authUsage(CommandContext<CommandSourceStack> context) {
         reply(context.getSource(), "用法：/qqagent auth <回执号> [owner|admin]（仅服务端控制台/RCON）");
         return 0;
+    }
+
+    private static int bindUsage(CommandContext<CommandSourceStack> context) {
+        reply(context.getSource(), "用法：/qqagent bind <回执号>（在游戏内由需要绑定的玩家本人执行，回执由 QQ 机器人给出）");
+        return 0;
+    }
+
+    private static int bind(CommandContext<CommandSourceStack> context) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        ServerPlayer player = context.getSource().getPlayer();
+        if (player == null) {
+            context.getSource().sendFailure(Component.literal("[QQAgent] 绑定命令只能由需要绑定的玩家本人在游戏内执行"));
+            return 0;
+        }
+        String receipt = StringArgument.getString(context, "code");
+        QQAgentServer.BindResult result = server.bindQQ(receipt, player.getUUID(),
+                player.getScoreboardName());
+        if (!result.ok()) {
+            context.getSource().sendFailure(Component.literal("[QQAgent] " + result.message()));
+            return 0;
+        }
+        reply(context.getSource(), result.message());
+        return 1;
     }
 
     private static int auth(CommandContext<CommandSourceStack> context, String roleText) {

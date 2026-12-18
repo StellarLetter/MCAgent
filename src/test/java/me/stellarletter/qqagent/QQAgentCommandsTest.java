@@ -39,6 +39,20 @@ class QQAgentCommandsTest {
     }
 
     @Test
+    void bindRequirementUsesFabricRecognizedPredicateAndSerializableArguments() {
+        assertTrue(QQAgentCommands.PLAYER_ONLY.getClass().getName()
+                .endsWith("FabricPermissionCommandCheck"));
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        QQAgentCommands.register(dispatcher);
+        CommandNode<CommandSourceStack> bind = dispatcher.getRoot()
+                .getChild("qqagent").getChild("bind");
+        assertTrue(bind != null);
+        // The root node must stay open so ordinary players can reach /qqagent bind.
+        assertTrue(dispatcher.getRoot().getChild("qqagent").getRequirement().test(null));
+        assertSerializableArgument(bind.getChild("code"));
+    }
+
+    @Test
     void authArgumentsUseSerializableArgumentTypes() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         QQAgentCommands.register(dispatcher);

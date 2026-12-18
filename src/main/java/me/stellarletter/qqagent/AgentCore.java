@@ -1,5 +1,6 @@
 package me.stellarletter.qqagent;
 
+import java.util.List;
 import java.util.function.BiFunction;
 
 import org.slf4j.Logger;
@@ -19,6 +20,7 @@ public final class AgentCore {
     private final int maxInputCodePoints;
     private final int maxReplyCodePoints;
     private final BiFunction<String, String, QQAuthRole> authRoles;
+    private final BiFunction<String, String, List<QQBindStore.Binding>> bindings;
     private volatile boolean active = true;
 
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints) {
@@ -27,11 +29,19 @@ public final class AgentCore {
 
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints,
                      BiFunction<String, String, QQAuthRole> authRoles) {
+        this(loop, sender, maxInputCodePoints, maxReplyCodePoints, authRoles,
+                (group, member) -> List.of());
+    }
+
+    public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints,
+                     BiFunction<String, String, QQAuthRole> authRoles,
+                     BiFunction<String, String, List<QQBindStore.Binding>> bindings) {
         this.loop = loop;
         this.sender = sender;
         this.maxInputCodePoints = maxInputCodePoints;
         this.maxReplyCodePoints = maxReplyCodePoints;
         this.authRoles = authRoles;
+        this.bindings = bindings == null ? (group, member) -> List.of() : bindings;
     }
 
     /** Called when this runtime is being replaced by a reload or server shutdown. */
@@ -61,7 +71,7 @@ public final class AgentCore {
             sudo = true;
         }
         AgentRequest request = new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
-                message.nickname(), input, role, sudo);
+                message.nickname(), input, role, sudo, bindings.apply(message.groupOpenId(), message.memberOpenId()));
         try {
             String reply = loop.run(request);
             if (!active) {

@@ -44,15 +44,17 @@ public final class AgentLoop {
             knowledge.refreshIfChanged();
             systemPrompt = systemPrompt + "\n\n" + knowledge.promptCatalog();
         }
+        String bindNote = bindNote(request.bindings());
         String identityNote;
         if (request.authRole() != null) {
             String sudoNote = request.sudo()
                     ? "本轮 sudo 授权=已使用，允许 execute_game_command 的 command 字段执行白名单外命令。"
                     : "本轮 sudo 授权=未使用，只能执行白名单命令。";
             identityNote = "系统身份备注：当前 QQ 发言者已通过服务端控制台认证为"
-                    + request.authRole().label() + "（与游戏内账号/OP 独立）；" + sudoNote;
+                    + request.authRole().label() + "（与游戏内账号/OP 独立）；" + sudoNote + bindNote;
         } else {
-            identityNote = "系统身份备注：当前 QQ 发言者尚未通过服务端控制台认证；本轮不能使用 /sudo，也不能执行白名单外命令。";
+            identityNote = "系统身份备注：当前 QQ 发言者尚未通过服务端控制台认证；本轮不能使用 /sudo，也不能执行白名单外命令；"
+                    + bindNote;
         }
         systemPrompt = systemPrompt + "\n\n" + identityNote;
         messages.add(message("system", systemPrompt));
@@ -112,5 +114,24 @@ public final class AgentLoop {
         message.addProperty("role", role);
         message.addProperty("content", content == null ? "" : content);
         return message;
+    }
+
+    /** Bound Minecraft account names; binding never grants permissions. */
+    private static String bindNote(List<QQBindStore.Binding> bindings) {
+        if (bindings == null || bindings.isEmpty()) {
+            return "未绑定 Minecraft 游戏账号。";
+        }
+        List<String> names = new ArrayList<>();
+        for (QQBindStore.Binding binding : bindings) {
+            String name = TextSanitizer.cleanInput(binding.playerName(), 40);
+            if (!name.isBlank()) {
+                names.add("「" + name + "」");
+            }
+        }
+        if (names.isEmpty()) {
+            return "未绑定 Minecraft 游戏账号。";
+        }
+        return "已绑定 Minecraft 游戏账号：" + String.join("、", names)
+                + "（绑定只关联身份，不授予 OP、sudo 或任何游戏权限）。";
     }
 }

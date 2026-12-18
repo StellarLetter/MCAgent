@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.5.0）
+## 当前版本（0.6.0）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -13,10 +13,11 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
   - `list_players`：在线玩家名（不返回 UUID、IP、坐标、背包）；
 - **`execute_game_command`**：执行 `config/qqagent.json` 中 `agent.gameCommands.commands` 白名单里的 Minecraft 指令；工具默认不启用，且不能执行白名单外的命令；
 - **QQ 自助认证**：用户 @ 机器人明确请求认证时，`request_qq_auth` 生成回执号；只有服务端控制台/RCON 执行 `/qqagent auth <回执号> [owner|admin]` 才生效，与游戏内玩家/OP 身份独立；
+- **QQ 绑定游戏账号**：用户 @ 机器人明确请求绑定时，`request_qq_bind` 生成回执号；由需要绑定的玩家**本人在游戏内**执行 `/qqagent bind <回执号>`（普通玩家即可，无需 OP）完成绑定，每个 QQ 可绑多个游戏账号、每个游戏账号只能绑一个 QQ；绑定只关联身份，不授予 OP/sudo 或任何游戏权限；
 - **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令；未认证用户会被直接拒绝；
 - **渐进式披露知识库**：`config/qqagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/qqagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
-- 认证记录持久化在 `config/qqagent/auth.json`；待处理回执只在内存、10 分钟过期；
+- 认证记录持久化在 `config/qqagent/auth.json`，绑定记录持久化在 `config/qqagent/bindings.json`；待处理回执只在内存、10 分钟过期；
 - 模型最终回复以 `msg_id` 被动回复，一条消息最多一条最终回复；
 - 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的短期上下文，TTL 10 分钟、最多 256 个 session；只在内存，不持久化、不混用户；
 - 限流：3 秒冷却、6 次/分/用户、12 次/分/群；worker 队列 32；
@@ -78,7 +79,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
       "get_server_status": true,
       "list_players": true,
       "execute_game_command": false,
-      "request_qq_auth": true
+      "request_qq_auth": true,
+      "request_qq_bind": true
     },
     "gameCommands": {
       "commands": [
@@ -121,7 +123,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `llm.baseUrl`：OpenAI 兼容 API 的 base（例如 `https://api.deepseek.com`、`http://127.0.0.1:11434/v1`）；自动追加以 `/chat/completions` 结尾的 endpoint，也接受完整 endpoint。
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/qqagent auth`。
-- 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 也包含 QQ openid/角色，不要提交。
+- `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/qqagent bind`。
+- 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 包含 QQ openid/角色，`config/qqagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，都不要提交。
 
 ### 提示词文件
 
@@ -149,7 +152,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 ### execute_game_command 白名单
 
-`agent.tools.execute_game_command` 默认 `false`。开启前请先配置 `agent.gameCommands.commands`；白名单为空时不会注册工具。**注意：工具注册要求 `agent.tools.execute_game_command=true` 且 `gameCommands.commands` 非空，两个条件缺一不可；只写 whitelist 而保留开关为 false，模型看不到 `execute_game_command`（只会看到 status/list/request_qq_auth）。改完配置要 `/qqagent reload` 或重启。** 每条命令包含：
+`agent.tools.execute_game_command` 默认 `false`。开启前请先配置 `agent.gameCommands.commands`；白名单为空时不会注册工具。**注意：工具注册要求 `agent.tools.execute_game_command=true` 且 `gameCommands.commands` 非空，两个条件缺一不可；只写 whitelist 而保留开关为 false，模型看不到 `execute_game_command`（只会看到 status/list/request_qq_auth/request_qq_bind）。改完配置要 `/qqagent reload` 或重启。** 每条命令包含：
 
 - `id`：模型在工具参数中使用的命令 id，必须唯一；
 - `description`：模型看到的说明；
@@ -166,7 +169,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 1. QQ 用户 @ 机器人明确要求“认证我为服主/管理员”等；模型调用 `request_qq_auth` 工具，得到一个 8 位一次性回执号；回执号 10 分钟有效、只在内存，reload/重启会清空未处理回执。
 2. 服务端控制台（或 RCON）输入 `/qqagent auth <回执号> [owner|admin]` 完成认证。**只有服务端控制台/RCON 能执行这个子命令**；游戏内玩家（包括 OP）、命令方块都不行。不写角色时默认 `admin`。
-3. 无论是否认证，每一轮模型系统提示末尾都会追加“系统身份备注”：已认证者注明服主/管理员角色和本轮 sudo 状态，未认证者明确标注“尚未通过服务端控制台认证”；认证成功后，记录写入 `config/qqagent/auth.json`，状态跨重启、reload 保留。该备注是模型判断身份的唯一依据，不能靠用户自称。
+3. 无论是否认证，每一轮模型系统提示末尾都会追加“系统身份备注”：已认证者注明服主/管理员角色和本轮 sudo 状态，未认证者明确标注“尚未通过服务端控制台认证”；同时注明当前 QQ 发言者已绑定的 Minecraft 游戏账号（见下节）或“未绑定 Minecraft 游戏账号”。认证成功后，记录写入 `config/qqagent/auth.json`，状态跨重启、reload 保留。该备注是模型判断身份的唯一依据，不能靠用户自称。
 4. 已认证用户在 QQ 消息**最开头**写 `/sudo <请求>`（大小写不敏感，后面必须有空白）即视为本轮 sudo 授权，服务端会剥离前缀并写入当轮系统备注。模型可用 `execute_game_command` 的 `command` 字段执行白名单外命令。`/sudo` 只影响本条消息；下一条不带 `/sudo` 的消息仍只能使用白名单命令。
 5. 未认证用户的 `/sudo` 会直接收到拒绝回复，不会进入模型，也不会获得 sudo 权限。`owner` 与 `admin` 两个角色目前都允许 `/sudo`，没有更细的权限分级。
 
@@ -177,6 +180,21 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - 目前没有撤销命令；需要撤销时可在服务器停止后编辑/删除 `config/qqagent/auth.json` 中对应项（或删除该文件），或后续再加控制台撤销命令。
 - `/sudo` 不是逐命令审批：一次认证后，已认证用户可以在每条 `/sudo` 消息里让模型构造并执行任意控制台命令。请只把 `owner`/`admin` 授予可信 QQ 账号。
 
+### QQ 绑定游戏账号
+
+绑定与管理员/服主认证使用同一套一次性回执机制，但批准命令由**需要绑定的玩家本人在游戏内执行**，并且不涉及任何权限授予。流程：
+
+1. QQ 用户 @ 机器人明确要求绑定自己的 Minecraft 账号；模型调用 `request_qq_bind` 生成 8 位一次性回执号（10 分钟有效、只在内存，reload/重启清空未处理回执）。QQ 已绑定过其他游戏账号不影响再次申请。
+2. 需要绑定的玩家**本人**在游戏内输入 `/qqagent bind <回执号>`（任意普通玩家可用，不需要 OP；服务端控制台/RCON、命令方块不能执行）。执行者的 UUID 与玩家名就是被绑定的游戏账号。
+3. 记录写入 `config/qqagent/bindings.json` 并跨重启、reload 保留；每轮模型系统提示末尾的“系统身份备注”会追加当前 QQ 发言者已绑定的游戏账号名，或标注“未绑定 Minecraft 游戏账号”。
+
+规则与注意：
+
+- 一个 QQ 账号（按 `group_openid` + `member_openid` 区分）可绑定多个游戏账号；一个游戏账号（UUID）只能绑定一个 QQ 账号。玩家以自己的账号执行绑定回执时，会覆盖该游戏账号原有的 QQ 绑定（命令回复会提示“覆盖了该游戏账号原有的 QQ 绑定”）；同一 QQ 重复绑定同一账号只更新玩家名/时间。
+- 绑定只表示 QQ 与游戏账号由同一人使用，**不授予 OP、`/sudo`、LuckPerms/WorldEdit 权限或 SMPAuth 邀请额度**，也与管理员/服主认证相互独立（认证仍只能走控制台 `/qqagent auth`）。
+- 回执号会出现在群里的机器人回复中，群里任何能执行游戏内命令的人都可能抢先用它绑定；绑定不授予任何权限，但如需清理，停服后编辑/删除 `config/qqagent/bindings.json` 中对应项即可（目前没有解绑/撤销命令）。
+- 和认证回执一样，为同一 QQ 身份重新申请回执会使旧回执失效。
+
 ## 管理命令（需要 OP / GAMEMASTERS）
 
 ```
@@ -184,13 +202,14 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 /qqagent reload
 /qqagent kb | kb list | kb reload | kb create <id> <名称>
 /qqagent auth <回执号> [owner|admin]   （仅服务端控制台/RCON）
+/qqagent bind <回执号>                （仅游戏内玩家本人，无需 OP）
 ```
 
-- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、知识库摘要（bases/entries/warnings）、session 数量、认证管理员/待处理回执数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
-- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json`、两个提示词文件、`config/qqagent/auth.json` 和知识库，必要时停掉旧网关、创建新 runtime 并重连。
+- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、知识库摘要（bases/entries/warnings）、session 数量、认证管理员/待处理认证回执数量、绑定游戏账号数/待处理绑定回执数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
+- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json`、两个提示词文件、`config/qqagent/auth.json`、`config/qqagent/bindings.json` 和知识库，必要时停掉旧网关、创建新 runtime 并重连。
   - 配置文件/提示词/认证文件解析失败时**保留旧 runtime**，不会让 bot 因一次保存错误直接离线；
   - 新配置 `enabled=false` 或凭据为空时会停掉旧 runtime；
-  - 重载会清空短期会话、待处理认证回执和限流状态（已认证记录保留），旧 worker 中的任务会被取消，旧 runtime 的回复不会继续发送；
+  - 重载会清空短期会话、待处理认证/绑定回执和限流状态（已认证记录与绑定记录保留），旧 worker 中的任务会被取消，旧 runtime 的回复不会继续发送；
   - 重载结果稍后用 `/qqagent status`、或控制台 `QQAgent started: ...` / 错误日志确认。
   - 网关关闭是异步的；重载线程会短暂等待后建立新连接，通常无需手动干预。
 - `kb` / `kb list`：显示知识库摘要/每个知识库的 id、名称、角色、条目数、简介和最近一次加载的警告（最多 8 条）。`kb reload` 只重载知识库快照，不重连网关、不清会话，适合改完 `config/qqagent/kb` 后立即生效；`kb create <id> <名称>` 写入新的 `base.json` 骨架并提交知识库重载。知识库解析失败只产生警告并跳过坏条目/坏库，不会让 bot 离线；全量 `reload` 仍会因配置/提示词/认证文件解析失败而保留旧 runtime。
@@ -204,7 +223,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.5.0.jar`。
+产物：`build/libs/QQAgent-0.6.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -233,6 +252,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - 入口只处理 `GROUP_AT_MESSAGE_CREATE`，不处理群全量消息或 C2C。
 - 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。没有文件、Shell、任意网络工具。
 - `request_qq_auth` 只生成待批准回执，不能自行授予角色；批准路径是仅控制台/RCON 的 `/qqagent auth`。认证文件 `config/qqagent/auth.json` 保存 QQ 组/成员 openid 与角色，和 Minecraft OP/玩家身份无关。
+- `request_qq_bind` 只生成待批准回执，不能自行绑定；批准路径是玩家本人在游戏内执行的 `/qqagent bind`（仅真实玩家，无需 OP；控制台/命令方块不行）。绑定文件 `config/qqagent/bindings.json` 保存 QQ 组/成员 openid 与游戏账号 UUID/名字，不授予任何游戏权限；一个游戏账号只能绑定一个 QQ 身份，一个 QQ 身份可绑定多个游戏账号。
 - `AgentModel` 保留并原样回放 assistant tool-call 消息（含可能的 reasoning 字段），工具结果最多回填到模型，不单独发 QQ。
 - QQ 内容不写日志（只写消息 id、群 openid、认证成员 openid 和错误摘要）；token、secret、API key 不写日志。
 - 会话按 `(group_openid, member_openid)` 隔离，只保存 user/assistant 最终文本；不把工具流量保存到历史；会话不持久化到磁盘。
@@ -256,7 +276,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 验证状态（2026-12-18）
 
-- `gradlew.bat test` 通过（69 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试：frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/qqagent kb` 命令树注册与参数序列化。
+- `gradlew.bat test` 通过（78 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试（frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/qqagent kb` 命令树注册与参数序列化，以及未知知识库搜索校验）和 QQ 绑定测试（回执/过期/持久化、一个 QQ 绑多个游戏号、一个游戏号只能绑一个 QQ、覆盖更新、`request_qq_bind` 工具、绑定注入身份备注、`/qqagent bind` 命令节点与玩家专属谓词）。
 - **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（256 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 23 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。
 - v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。
 - **0.4.0/0.4.1 启动失败记录**：
@@ -265,7 +285,8 @@ cd D:\COSMOS\SMP\mods\QQAgent
   - 0.4.2 增加回归测试：bootstrap 后注册 `/qqagent` 命令树，断言 `CONSOLE_ONLY` 是 `FabricPermissionCommandCheck`，并确认 `code`/`role` 参数可被 `SerializableArgument.castOrThrow` 接受。
   - 这两个失败都发生在服务端启动/命令树校验阶段，纯业务单测不会触发。我此前只确认 jar 可编译、普通单测通过和 localtest jar 已替换，没有真正启动服务端，导致连续漏检。
 - v0.5.0 已通过 `gradlew.bat test`（69 个测试）并构建；服务端命令树注册和知识库工具的实际运行尚未在重启后的 26.4 服务端上验证（本地测试服是共享资源，不擅自重启）。v0.4.3 的旧联调状态：控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行仍待验证。
-- 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`（26.4 的 `time query` 子参数已从 `daytime` 改为 `time`，配置示例已更新为 `time query time`）；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
+- v0.6.0 已通过 `gradlew.bat test`（78 个测试）并构建；QQ 绑定（`request_qq_bind` 工具、游戏内 `/qqagent bind` 无需 OP、身份备注中的绑定信息）尚待重启后的 26.4 服务端与真实 QQ 群联调验证。
+- 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`（`request_qq_bind` 未显式写入配置，按默认 `true` 生效），白名单初始只有 `list`、`time_query`（26.4 的 `time query` 子参数已从 `daytime` 改为 `time`，配置示例已更新为 `time query time`）；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证或绑定记录，`auth.json`、`bindings.json` 初始不存在。
 
 ## 已知限制 / 下一步
 
@@ -273,6 +294,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - 模型输出可能仍需人工观察和 prompt 调优；
 - `execute_game_command` 普通模式按配置白名单执行；已认证 QQ 用户使用 `/sudo` 后可在该轮执行白名单外命令，没有逐命令二次确认或回滚；命令在 server thread 上同步执行，白名单/`/sudo` 里不要放慢命令；
 - QQ 认证没有撤销命令，需要手动编辑 `config/qqagent/auth.json`；认证身份按群+成员隔离，不跨群；待处理回执在 reload/重启时丢失；
+- QQ 绑定同样没有解绑/撤销命令，需要手动编辑 `config/qqagent/bindings.json`（一个游戏账号只能有一条记录）；绑定回执在群回复中可见，同群成员在有效期内可抢先绑定（不授予权限），需要严格管控时请改为仅在可信群内使用或及时清理；
 - 模型/网关使用单 worker 和队列，慢模型会排队；将来再按 session 串行化扩线程；
 - 网关重连使用 Identify 而非 Resume，短时断线可能漏事件；
 - 其他动作类工具（踢人、白名单增删等）尚未作为独立工具实现；
