@@ -1,0 +1,16 @@
+{
+  "enabled": false,
+  "appId": "<APPID>",
+  "appSecret": "<APPSECRET>",
+  "tokenBase": "https://bots.qq.com",
+  "apiBase": "https://api.sgroup.qq.com",
+  "allowedGroupOpenIds": [],
+  "llm": {
+    "baseUrl": "https://api.deepseek.com",
+    "apiKey": "<MODEL_API_KEY>",
+    "model": "deepseek-chat",
+    "timeoutSeconds": 20,
+    "maxReplyCodePoints": 160,
+    "maxInputCodePoints": 1200
+  }
+}
