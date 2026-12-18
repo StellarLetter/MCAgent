@@ -4,13 +4,13 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 
 import net.fabricmc.fabric.api.permission.v1.PermissionContext;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.PermissionCheck;
@@ -63,11 +63,11 @@ public final class QQAgentCommands {
                 .then(Commands.literal("auth")
                         .requires(CONSOLE_ONLY)
                         .executes(QQAgentCommands::authUsage)
-                        .then(Commands.argument("code", StringArgumentType.word())
+                        .then(Commands.argument("code", StringArgument.word())
                                 .executes(context -> auth(context, null))
-                                .then(Commands.argument("role", StringArgumentType.word())
+                                .then(Commands.argument("role", StringArgument.word())
                                         .executes(context -> auth(context,
-                                                StringArgumentType.getString(context, "role"))))))
+                                                StringArgument.getString(context, "role"))))))
                 .executes(QQAgentCommands::usage));
     }
 
@@ -99,7 +99,7 @@ public final class QQAgentCommands {
                 return 0;
             }
         }
-        String receipt = StringArgumentType.getString(context, "code");
+        String receipt = StringArgument.getString(context, "code");
         QQAgentServer.AuthApprovalResult result = server.approveAuth(receipt, role);
         if (!result.ok()) {
             context.getSource().sendFailure(Component.literal("[QQAgent] " + result.message()));

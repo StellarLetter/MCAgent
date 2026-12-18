@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.4.1）
+## 当前版本（0.4.2）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -180,7 +180,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.4.1.jar`。
+产物：`build/libs/QQAgent-0.4.2.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -232,10 +232,14 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 验证状态（2026-12-18）
 
-- `gradlew.bat test` 通过（53 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、Fabric 命令树注册（bootstrap 后）和模拟 QQ 网关等。
+- `gradlew.bat test` 通过（54 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、Fabric 命令树注册（bootstrap 后）、命令参数 SerializableArgument 类型和模拟 QQ 网关等。
 - v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。
-- **0.4.0 启动失败记录**：服务端启动时 Fabric 命令 API 拒绝了自定义 lambda 形式的 `requires` 谓词（`Unsupported predicate ... use vanilla's PermissionProviderCheck or fabric's PermissionPredicates instead`），导致 datapack/服务端加载中止。0.4.1 改用 `PermissionPredicates.custom` + `PermissionContext.COMMAND_SOURCE_STACK`，并新增 bootstrap 后的命令树注册回归测试。这个失败在 0.4.0 的纯 JUnit 测试中没有被触发，因为我当时只校验了 jar 可编译、测试通过和 localtest jar 已替换，没有真正启动服务端；后续版本启动前会做命令注册测试/服务端启动验证。
-- v0.4.1 已放入 `localtest/mods`，尚未启动 0.4.1 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
+- **0.4.0/0.4.1 启动失败记录**：
+  - 0.4.0：Fabric 命令 API 拒绝自定义 lambda 形式的 `requires` 谓词（`Unsupported predicate ... use vanilla's PermissionProviderCheck or fabric's PermissionPredicates instead`）；0.4.1 改用 `PermissionPredicates.custom` + `PermissionContext.COMMAND_SOURCE_STACK`。
+  - 0.4.1：Fabric 命令 API 又拒绝了 Brigadier `StringArgumentType.word()`（`Invalid argument type: string()`）；26.4 的参数类型需要是 `SerializableArgument`，改为原版 `StringArgument.word()` / `StringArgument.getString()`。
+  - 0.4.2 增加回归测试：bootstrap 后注册 `/qqagent` 命令树，断言 `CONSOLE_ONLY` 是 `FabricPermissionCommandCheck`，并确认 `code`/`role` 参数可被 `SerializableArgument.castOrThrow` 接受。
+  - 这两个失败都发生在服务端启动/命令树校验阶段，纯业务单测不会触发。我此前只确认 jar 可编译、普通单测通过和 localtest jar 已替换，没有真正启动服务端，导致连续漏检。
+- v0.4.2 已放入 `localtest/mods`，尚未启动 0.4.2 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
 - 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
 
 ## 已知限制 / 下一步
