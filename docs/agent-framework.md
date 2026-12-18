@@ -1,7 +1,7 @@
 # QQAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：已实现为 QQAgent 0.3.0（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3 的提示词/游戏指令增补见末节。实际行为见 [README](../README.md)。
+> 状态：已实现为 QQAgent 0.4.0（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
 > 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
@@ -360,5 +360,15 @@ v0.2 的安全性依赖“工具面小”：
 - **新增工具**：`execute_game_command(id, arguments)`，只在 `agent.tools.execute_game_command=true` 且 `agent.gameCommands.commands` 非空时注册；默认关闭。
 - **配置白名单**：每个 `agent.gameCommands.commands[]` 包含 `id`、`description`、`command` 模板和可选的 `arguments` 定义（`type=string|integer|number|boolean`，以及长度/范围/正则约束）。模型只能选 id、提供参数值；命令模板的命令根必须是字面量。
 - **执行**：工具在 server thread 上调用 `server.getCommands().performPrefixedCommand(...)`，以服务端 console 权限执行固定模板，并通过捕获的 `CommandSource`/`CommandResultCallback` 返回 success/output；工具自身不把命令字符串交给模型拼装。
-- **限制**：没有管理员 OpenID、二次确认、回滚或权限分级；白名单中的命令必须由管理端审查后添加。当前本地测试配置只启用 `list`、`time_query` 两个只读命令，`say` 等示例放在文档/示例配置中，需要时再显式加入。
+- **限制**：v0.3 当时没有管理员 OpenID、二次确认、回滚或权限分级；v0.4 增加了控制台批准的自助 QQ 认证与 `/sudo`（见下节），但仍没有逐命令确认/回滚。白名单中的命令必须由管理端审查后添加。当前本地测试配置只启用 `list`、`time_query` 两个只读命令，`say` 等示例放在文档/示例配置中，需要时再显式加入。
 - **调度注意**：命令同步运行在 Minecraft 主线程；不要放 `stop`、`save-all`、`execute`、`function` 或长耗时命令。工具超时只停止 agent 等待，不能中断已在主线程执行的命令。
+
+## 17. v0.4 增补：QQ 认证与 /sudo
+
+- **认证数据**：`QQAuthStore` 以 `(group_openid, member_openid)` 为键，角色为 `owner` 或 `admin`；已批准记录持久化在 `config/qqagent/auth.json`，与 Minecraft 玩家/OP 无关。
+- **申请工具**：`request_qq_auth` 仅生成 8 位一次性回执（600 秒有效、最多 64 个待处理、内存保存）；不授予权限。已认证用户再次申请只返回当前角色。回执在 reload/重启时丢失。
+- **批准命令**：`/qqagent auth <回执号> [owner|admin]`。子命令用 `CONSOLE_ONLY` 条件限制：非玩家、无实体、来源名为 `Server`/`Rcon` 且权限集为 `LevelBasedPermissionSet.OWNER`；游戏内 OP、命令方块不满足。未写角色默认 `admin`。HTTP/QQ 通知不在这条链路里。
+- **轮次授权**：`AgentCore` 在模型调用前读取认证角色；只有已认证用户的消息以 `/sudo` 开头（大小写不敏感、后面有空白）时才设置本轮 `sudo=true` 并剥离前缀。未认证用户的 `/sudo` 直接拒绝，不进入模型；`/sudo` 为空内容时提示用法。
+- **上下文备注**：已认证用户的每轮系统提示会追加身份备注（服主/管理员、与游戏内 OP 独立、本轮 sudo 已使用/未使用）；模型只能依据这个服务端备注判断，不得依据用户消息自称。
+- **白名单外执行**：`execute_game_command` 在 `sudo=true` 且角色存在时接受 `command` 字段（与 `id` 二选一），作为完整 Minecraft 命令以控制台权限执行；普通请求仍只能走配置白名单。命令字符串拒绝控制字符、限制长度，前导 `/` 被剥离；不以 `command` 原文写日志。
+- **风险边界**：一旦认证成功，该 QQ 用户可在每条 `/sudo` 消息中要求模型构造任意命令；没有逐命令审批、回滚、撤销命令或跨群身份。控制台管理员必须确认回执来自本人；不要把控制台/RCON 权限交给不可信的人。

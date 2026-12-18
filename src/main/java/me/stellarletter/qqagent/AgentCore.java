@@ -1,5 +1,7 @@
 package me.stellarletter.qqagent;
 
+import java.util.function.BiFunction;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,13 +18,20 @@ public final class AgentCore {
     private final ReplySender sender;
     private final int maxInputCodePoints;
     private final int maxReplyCodePoints;
+    private final BiFunction<String, String, QQAuthRole> authRoles;
     private volatile boolean active = true;
 
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints) {
+        this(loop, sender, maxInputCodePoints, maxReplyCodePoints, (group, member) -> null);
+    }
+
+    public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints,
+                     BiFunction<String, String, QQAuthRole> authRoles) {
         this.loop = loop;
         this.sender = sender;
         this.maxInputCodePoints = maxInputCodePoints;
         this.maxReplyCodePoints = maxReplyCodePoints;
+        this.authRoles = authRoles;
     }
 
     /** Called when this runtime is being replaced by a reload or server shutdown. */
@@ -35,7 +44,24 @@ public final class AgentCore {
             return;
         }
         String input = TextSanitizer.cleanInput(message.content(), maxInputCodePoints);
-        AgentRequest request = AgentRequest.from(message, input);
+        QQAuthRole role = authRoles.apply(message.groupOpenId(), message.memberOpenId());
+        boolean sudo = false;
+        if (hasSudoPrefix(input)) {
+            if (role == null) {
+                // Do not let an unauthenticated message reach the model with a sudo-looking prefix.
+                send(message, "你的 QQ 账号还没有通过服务器控制台认证，不能使用 /sudo。");
+                return;
+            }
+            String rest = input.substring(5).trim();
+            if (rest.isEmpty()) {
+                send(message, "用法：/sudo <请求内容>");
+                return;
+            }
+            input = rest;
+            sudo = true;
+        }
+        AgentRequest request = new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
+                message.nickname(), input, role, sudo);
         try {
             String reply = loop.run(request);
             if (!active) {
@@ -49,6 +75,13 @@ public final class AgentCore {
             LOGGER.warn("QQAgent agent failed for message {}: {}", message.id(), e.toString());
             send(message, FALLBACK_REPLY);
         }
+    }
+
+    private static boolean hasSudoPrefix(String text) {
+        if (text.length() < 5 || !text.regionMatches(true, 0, "/sudo", 0, 5)) {
+            return false;
+        }
+        return text.length() == 5 || Character.isWhitespace(text.charAt(5));
     }
 
     private void send(GroupAtMessage message, String raw) {

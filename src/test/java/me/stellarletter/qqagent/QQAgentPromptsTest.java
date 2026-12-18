@@ -23,6 +23,8 @@ class QQAgentPromptsTest {
         assertTrue(Files.exists(tempDir.resolve("qqagent/system-prompt.txt")));
         assertTrue(Files.exists(tempDir.resolve("qqagent/user-message.txt")));
         assertTrue(defaults.systemPrompt().contains("execute_game_command"));
+        assertTrue(defaults.systemPrompt().contains("request_qq_auth"));
+        assertTrue(defaults.systemPrompt().contains("/sudo"));
         assertTrue(defaults.userMessageTemplate().contains("{message}"));
 
         Files.writeString(tempDir.resolve("qqagent/system-prompt.txt"), "custom system", StandardCharsets.UTF_8);

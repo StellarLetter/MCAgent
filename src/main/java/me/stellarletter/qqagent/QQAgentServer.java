@@ -259,6 +259,30 @@ public final class QQAgentServer {
         }
     }
 
+    public record AuthApprovalResult(boolean ok, String message) {
+    }
+
+    /** Called by the console-only /qqagent auth command. */
+    public AuthApprovalResult approveAuth(String receipt, QQAuthRole role) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return new AuthApprovalResult(false, "QQAgent 未运行，无法完成认证");
+        }
+        try {
+            QQAuthStore.Approval approval = rt.authStore.approve(receipt, role);
+            LOGGER.info("QQAgent authenticated QQ member {} in group {} as {}",
+                    approval.memberOpenId(), approval.groupOpenId(), approval.role().id());
+            String message = "已认证 QQ 用户「" + approval.nickname() + "」（群 " + approval.groupOpenId()
+                    + "，成员 " + approval.memberOpenId() + "）为" + approval.role().label() + "。";
+            if (approval.replaced()) {
+                message += "（覆盖了原有认证）";
+            }
+            return new AuthApprovalResult(true, message);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return new AuthApprovalResult(false, "认证失败：" + e.getMessage());
+        }
+    }
+
     public String statusText() {
         Runtime rt = runtime;
         QQAgentConfig shown = rt != null ? rt.config : loadedConfig;
@@ -281,6 +305,8 @@ public final class QQAgentServer {
         if (rt != null) {
             text.append(" | tools=").append(rt.tools.names())
                     .append(" | sessions=").append(rt.conversations.size())
+                    .append(" | authAdmins=").append(rt.authStore.adminCount())
+                    .append(" | authPending=").append(rt.authStore.pendingCount())
                     .append(" | rateLimited=").append(rateLimited.get())
                     .append(" | queueDropped=").append(queueDropped.get());
             if (rt.gateway.lastError() != null && !rt.gateway.lastError().isBlank()) {
@@ -302,6 +328,7 @@ public final class QQAgentServer {
         final AgentCore agentCore;
         final RateLimiter rateLimiter;
         final ConversationStore conversations;
+        final QQAuthStore authStore;
         final ToolRegistry tools;
         final AtomicBoolean active = new AtomicBoolean(true);
 
@@ -316,6 +343,11 @@ public final class QQAgentServer {
                     config.agent.history.maxMessages,
                     config.agent.history.ttlSeconds,
                     config.agent.history.maxSessions);
+            try {
+                this.authStore = QQAuthStore.load(configDir);
+            } catch (Exception e) {
+                throw new IllegalStateException("cannot load QQ auth store: " + e.getMessage(), e);
+            }
 
             List<AgentTool> toolList = new ArrayList<>();
             if (config.agent.tools.get_server_status) {
@@ -323,6 +355,9 @@ public final class QQAgentServer {
             }
             if (config.agent.tools.list_players) {
                 toolList.add(new ListPlayersTool());
+            }
+            if (config.agent.tools.request_qq_auth) {
+                toolList.add(new RequestQQAuthTool(authStore));
             }
             if (config.agent.tools.execute_game_command) {
                 GameCommandCatalog commandCatalog = new GameCommandCatalog(config.agent.gameCommands);
@@ -356,7 +391,7 @@ public final class QQAgentServer {
             AgentModel model = new OpenAiAgentModel(config.llm);
             AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
-                    config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints);
+                    config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints, authStore::roleFor);
             this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);
         }
 

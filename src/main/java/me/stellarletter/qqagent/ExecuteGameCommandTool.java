@@ -13,9 +13,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
 /**
- * Executes only commands explicitly whitelisted in qqagent.json. The model
- * chooses a configured id and validated placeholder values; the command root
- * and literal structure come from the trusted config.
+ * Executes whitelisted commands by id normally. A console-authenticated QQ
+ * user who explicitly used /sudo for this turn may instead supply a raw
+ * command; that bypass is enforced from server-side request context, never
+ * from the model's own claim.
  */
 public final class ExecuteGameCommandTool implements AgentTool {
     private static final Logger LOGGER = LoggerFactory.getLogger("QQAgent");
@@ -48,29 +49,53 @@ public final class ExecuteGameCommandTool implements AgentTool {
         arguments.addProperty("description", "按工具说明中该命令的 arguments 定义传入；无参数时省略或传 {}");
         properties.add("arguments", arguments);
 
+        JsonObject command = new JsonObject();
+        command.addProperty("type", "string");
+        command.addProperty("description", "仅本轮系统备注明确写明 sudo 授权=已使用时可用：完整的 Minecraft 命令（不含前导斜杠）。与 id 二选一。");
+        properties.add("command", command);
+
         schema.add("properties", properties);
-        JsonArray required = new JsonArray();
-        required.add("id");
-        schema.add("required", required);
         schema.addProperty("additionalProperties", false);
 
-        return new ToolSpec("execute_game_command", catalog.describeForModel(), schema, false);
+        String description = catalog.describeForModel()
+                + "\n正常只填 id（白名单命令）。只有系统身份备注明确写明本轮 sudo 授权=已使用且发言者已认证时，"
+                + "才能改用 command 字段提交完整白名单外命令；id 与 command 二选一。";
+        return new ToolSpec("execute_game_command", description, schema, false);
     }
 
     @Override
     public JsonObject invoke(JsonObject args, ToolContext context) {
         String id = GroupAtMessage.str(args, "id", "").trim();
-        if (id.isBlank()) {
-            throw new IllegalArgumentException("missing game command id");
+        String rawCommand = GroupAtMessage.str(args, "command", "").trim();
+        if (!id.isBlank() && !rawCommand.isBlank()) {
+            throw new IllegalArgumentException("use either id or command, not both");
         }
-        JsonObject arguments = new JsonObject();
-        if (args.has("arguments") && !args.get("arguments").isJsonNull()) {
-            if (!args.get("arguments").isJsonObject()) {
-                throw new IllegalArgumentException("arguments must be an object");
+        if (id.isBlank() && rawCommand.isBlank()) {
+            throw new IllegalArgumentException("missing game command id or command");
+        }
+
+        String command;
+        String mode;
+        if (!rawCommand.isBlank()) {
+            if (!context.request().sudo() || context.request().authRole() == null) {
+                throw new IllegalArgumentException("raw command requires authenticated /sudo authorization");
             }
-            arguments = args.getAsJsonObject("arguments");
+            if (args.has("arguments") && !args.get("arguments").isJsonNull()) {
+                throw new IllegalArgumentException("command cannot be combined with arguments");
+            }
+            command = normalizeSudoCommand(rawCommand);
+            mode = "sudo";
+        } else {
+            JsonObject arguments = new JsonObject();
+            if (args.has("arguments") && !args.get("arguments").isJsonNull()) {
+                if (!args.get("arguments").isJsonObject()) {
+                    throw new IllegalArgumentException("arguments must be an object");
+                }
+                arguments = args.getAsJsonObject("arguments");
+            }
+            command = catalog.render(id, arguments);
+            mode = "whitelist";
         }
-        String command = catalog.render(id, arguments);
 
         MinecraftServer server = context.server();
         CommandSourceStack baseSource = server.createCommandSourceStack();
@@ -87,20 +112,42 @@ public final class ExecuteGameCommandTool implements AgentTool {
             server.getCommands().performPrefixedCommand(source, command);
         } catch (RuntimeException e) {
             failure = "command dispatch failed: " + e.getClass().getSimpleName();
-            LOGGER.warn("QQAgent game command id={} from message {} failed: {}", id, context.request().messageId(), e.toString());
+            LOGGER.warn("QQAgent game command mode={} id={} from message {} failed: {}",
+                    mode, id.isBlank() ? "-" : id, context.request().messageId(), e.toString());
         }
 
         JsonObject data = new JsonObject();
-        data.addProperty("command_id", id);
+        data.addProperty("mode", mode);
+        if (!id.isBlank()) {
+            data.addProperty("command_id", id);
+        }
         data.addProperty("success", failure == null && result.called && result.success);
         data.addProperty("result", result.called ? result.result : 0);
         data.addProperty("output", capture.text());
         if (failure != null) {
             data.addProperty("error", failure);
         }
-        LOGGER.info("QQAgent executed game command id={} success={} (message {})",
-                id, failure == null && result.called && result.success, context.request().messageId());
+        LOGGER.info("QQAgent executed game command mode={} id={} success={} (message {})",
+                mode, id.isBlank() ? "-" : id, failure == null && result.called && result.success,
+                context.request().messageId());
         return data;
+    }
+
+    private static String normalizeSudoCommand(String raw) {
+        String command = raw.trim();
+        while (command.startsWith("/")) {
+            command = command.substring(1).trim();
+        }
+        if (command.isBlank()) {
+            throw new IllegalArgumentException("sudo command is empty");
+        }
+        if (command.length() > 4000) {
+            throw new IllegalArgumentException("sudo command too long");
+        }
+        if (command.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("sudo command contains control characters");
+        }
+        return command;
     }
 
     private static final class ResultCapture implements CommandResultCallback {

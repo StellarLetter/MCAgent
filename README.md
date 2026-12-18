@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.3.0）
+## 当前版本（0.4.0）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -12,7 +12,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
   - `get_server_status`：在线人数、最大人数、TPS、MSPT、运行时长；
   - `list_players`：在线玩家名（不返回 UUID、IP、坐标、背包）；
 - **`execute_game_command`**：执行 `config/qqagent.json` 中 `agent.gameCommands.commands` 白名单里的 Minecraft 指令；工具默认不启用，且不能执行白名单外的命令；
+- **QQ 自助认证**：用户 @ 机器人明确请求认证时，`request_qq_auth` 生成回执号；只有服务端控制台/RCON 执行 `/qqagent auth <回执号> [owner|admin]` 才生效，与游戏内玩家/OP 身份独立；
+- **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令；未认证用户会被直接拒绝；
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
+- 认证记录持久化在 `config/qqagent/auth.json`；待处理回执只在内存、10 分钟过期；
 - 模型最终回复以 `msg_id` 被动回复，一条消息最多一条最终回复；
 - 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的短期上下文，TTL 10 分钟、最多 256 个 session；只在内存，不持久化、不混用户；
 - 限流：3 秒冷却、6 次/分/用户、12 次/分/群；worker 队列 32；
@@ -21,7 +24,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 ## 非目标
 
-没有实现：C2C 私聊、群全量消息、主动消息/游戏事件播报、游戏聊天桥接、媒体收发、任意 console 命令/Shell、跨重启持久记忆、多 agent、DSH/外部 Agent 依赖。`execute_game_command` 不是“任意命令执行器”：它只能执行管理端在配置中列出的命令模板。
+没有实现：C2C 私聊、群全量消息、主动消息/游戏事件播报、游戏聊天桥接、媒体收发、未认证用户的任意 console 命令/Shell、跨重启 QQ 对话记忆、多 agent、DSH/外部 Agent 依赖。普通请求只能执行配置中列出的命令模板；白名单外命令必须由已认证用户显式使用 `/sudo` 且经服务端记录为本轮授权。
 
 ## 前置条件
 
@@ -73,7 +76,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
     "tools": {
       "get_server_status": true,
       "list_players": true,
-      "execute_game_command": false
+      "execute_game_command": false,
+      "request_qq_auth": true
     },
     "gameCommands": {
       "commands": [
@@ -109,7 +113,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `apiBase`：生产环境默认 `https://api.sgroup.qq.com`；网关 URL 从 `/gateway` 返回值读取，不写死。
 - `llm.baseUrl`：OpenAI 兼容 API 的 base（例如 `https://api.deepseek.com`、`http://127.0.0.1:11434/v1`）；自动追加以 `/chat/completions` 结尾的 endpoint，也接受完整 endpoint。
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。
-- 配置文件含密钥，**不要提交到 git**。
+- `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/qqagent auth`。
+- 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 也包含 QQ openid/角色，不要提交。
 
 ### 提示词文件
 
@@ -129,22 +134,40 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `command`：固定命令模板，以字面命令名开头，例如 `list`、`say {message}`、`time query daytime`；
 - `arguments`（可选）：模板中 `{name}` 占位符的参数定义，支持 `string`、`integer`、`number`、`boolean`；可设置 `minLength`、`maxLength`、`min`、`max`、`pattern` 与说明。
 
-模型只能传 `id` 和 `arguments` 对象，不能传完整命令字符串。字符串参数会拒绝控制字符、双引号和反斜杠，并按长度/正则校验；命令模板的命令根必须是字面量。工具把命令放到 server thread，通过 Minecraft 服务端控制台权限执行，返回 `success`、`result` 与捕获到的文本 output。**白名单命令以最高服务端权限运行；不要加入 stop、op、execute、function、whitelist 等危险命令，除非你明确希望 QQ 群可以调用它们。** 当前版本不提供管理员 OpenID、二次确认或回滚。
+正常请求下模型只能传 `id` 和 `arguments`，不能传完整命令字符串。字符串参数会拒绝控制字符、双引号和反斜杠，并按长度/正则校验；命令模板的命令根必须是字面量。只有本轮通过已认证 QQ 管理员的 `/sudo` 授权时，模型才可改用 `command` 字段执行白名单外命令（见下节）。工具把命令放到 server thread，通过 Minecraft 服务端控制台权限执行，返回 `success`、`result` 与捕获到的文本 output。**白名单命令以及 `/sudo` 命令都以最高服务端权限运行；不要加入 stop、op、execute、function、whitelist 等危险命令，除非你明确希望 QQ 群可以调用它们。** 目前没有逐命令二次确认或回滚。
 
 示例文件见 `examples/qqagent.example.json`。
+
+### QQ 认证与 /sudo
+
+认证与游戏内账号/OP 完全独立，只记录 QQ 的 `(group_openid, member_openid)` 与角色。流程：
+
+1. QQ 用户 @ 机器人明确要求“认证我为服主/管理员”等；模型调用 `request_qq_auth` 工具，得到一个 8 位一次性回执号；回执号 10 分钟有效、只在内存，reload/重启会清空未处理回执。
+2. 服务端控制台（或 RCON）输入 `/qqagent auth <回执号> [owner|admin]` 完成认证。**只有服务端控制台/RCON 能执行这个子命令**；游戏内玩家（包括 OP）、命令方块都不行。不写角色时默认 `admin`。
+3. 认证成功后，记录写入 `config/qqagent/auth.json`，后续该用户在这个群里的消息会在模型系统提示中以“已通过服务端控制台认证为服主/管理员”备注；认证状态跨重启、reload 保留。
+4. 已认证用户在 QQ 消息**最开头**写 `/sudo <请求>`（大小写不敏感，后面必须有空白）即视为本轮 sudo 授权，服务端会剥离前缀并写入当轮系统备注。模型可用 `execute_game_command` 的 `command` 字段执行白名单外命令。`/sudo` 只影响本条消息；下一条不带 `/sudo` 的消息仍只能使用白名单命令。
+5. 未认证用户的 `/sudo` 会直接收到拒绝回复，不会进入模型，也不会获得 sudo 权限。`owner` 与 `admin` 两个角色目前都允许 `/sudo`，没有更细的权限分级。
+
+注意：
+
+- `/qqagent auth` 的“仅控制台”判断使用服务端控制台/RCON 的固定来源名和 OWNER 权限集，普通游戏内 source 不满足；不要把控制台/RCON 交给不可信的人。
+- 回执号由任意被允许群成员申请，并会显示在 QQ 回复里；控制台管理员应在批准前确认识别码确实来自申请人。批准后控制台会打印该认证对应的群、成员和角色。
+- 目前没有撤销命令；需要撤销时可在服务器停止后编辑/删除 `config/qqagent/auth.json` 中对应项（或删除该文件），或后续再加控制台撤销命令。
+- `/sudo` 不是逐命令审批：一次认证后，已认证用户可以在每条 `/sudo` 消息里让模型构造并执行任意控制台命令。请只把 `owner`/`admin` 授予可信 QQ 账号。
 
 ## 管理命令（需要 OP / GAMEMASTERS）
 
 ```
 /qqagent status
 /qqagent reload
+/qqagent auth <回执号> [owner|admin]   （仅服务端控制台/RCON）
 ```
 
-- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、session 数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
-- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json` 和两个提示词文件，必要时停掉旧网关、创建新 runtime 并重连。
-  - 配置文件解析失败时**保留旧 runtime**，不会让 bot 因一次保存错误直接离线；
+- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、session 数量、认证管理员/待处理回执数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
+- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json`、两个提示词文件和 `config/qqagent/auth.json`，必要时停掉旧网关、创建新 runtime 并重连。
+  - 配置文件/提示词/认证文件解析失败时**保留旧 runtime**，不会让 bot 因一次保存错误直接离线；
   - 新配置 `enabled=false` 或凭据为空时会停掉旧 runtime；
-  - 重载会清空短期会话和限流状态，旧 worker 中的任务会被取消，旧 runtime 的回复不会继续发送；
+  - 重载会清空短期会话、待处理认证回执和限流状态（已认证记录保留），旧 worker 中的任务会被取消，旧 runtime 的回复不会继续发送；
   - 重载结果稍后用 `/qqagent status`、或控制台 `QQAgent started: ...` / 错误日志确认。
   - 网关关闭是异步的；重载线程会短暂等待后建立新连接，通常无需手动干预。
 
@@ -157,7 +180,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.3.0.jar`。
+产物：`build/libs/QQAgent-0.4.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -182,12 +205,13 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - `QQAgent-Gateway`：连接/心跳/重连调度。
 - `QQAgent-Send`：串行发送 WebSocket 帧，避免 JDK WebSocket 并发 send。
 - `QQAgent-Lifecycle`：启动/重载/关闭 runtime；`/qqagent reload` 不占用服务器主线程。
-- Minecraft 主线程：仅执行工具（读取玩家列表/TPS 等）；工具必须快，不能等待模型或网络。
+- Minecraft 主线程：仅执行工具（读取玩家列表/TPS、执行已授权游戏指令等）；工具必须快，不能等待模型或网络。
 - 入口只处理 `GROUP_AT_MESSAGE_CREATE`，不处理群全量消息或 C2C。
-- 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，只能执行配置中的固定命令模板。没有文件、Shell、任意网络、任意命令执行能力。
+- 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。没有文件、Shell、任意网络工具。
+- `request_qq_auth` 只生成待批准回执，不能自行授予角色；批准路径是仅控制台/RCON 的 `/qqagent auth`。认证文件 `config/qqagent/auth.json` 保存 QQ 组/成员 openid 与角色，和 Minecraft OP/玩家身份无关。
 - `AgentModel` 保留并原样回放 assistant tool-call 消息（含可能的 reasoning 字段），工具结果最多回填到模型，不单独发 QQ。
-- QQ 内容不写日志（只写消息 id、群 openid 和错误摘要）；token、secret、API key 不写日志。
-- 会话按 `(group_openid, member_openid)` 隔离，只保存 user/assistant 最终文本；不把工具流量保存到历史；不持久化到磁盘。
+- QQ 内容不写日志（只写消息 id、群 openid、认证成员 openid 和错误摘要）；token、secret、API key 不写日志。
+- 会话按 `(group_openid, member_openid)` 隔离，只保存 user/assistant 最终文本；不把工具流量保存到历史；会话不持久化到磁盘。
 
 ## 网络出口判断
 
@@ -208,15 +232,16 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 验证状态（2026-12-18）
 
-- `gradlew.bat test` 通过（42 个测试）；覆盖 AgentLoop（工具调用、多步上限、记忆）、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单与模拟 QQ 网关等。
-- v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。v0.3.0 已放入 `localtest/mods`，尚未启动 0.3.0 联调；提示词 reload 和 `execute_game_command` 真机执行待验证。
-- 写这份文档时，本地测试配置已启用 `execute_game_command`，白名单初始只有 `list`、`time_query`；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。
+- `gradlew.bat test` 通过（51 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流和模拟 QQ 网关等。
+- v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。v0.4.0 已放入 `localtest/mods`，尚未启动 0.4.0 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
+- 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
 
 ## 已知限制 / 下一步
 
 - 只处理 @ 消息和被动回复；主动播报/群全量聊天桥接不在本版本；
 - 模型输出可能仍需人工观察和 prompt 调优；
-- `execute_game_command` 只按配置白名单执行，没有管理员 OpenID、二次确认或回滚；命令在 server thread 上同步执行，白名单里不要放慢命令；
+- `execute_game_command` 普通模式按配置白名单执行；已认证 QQ 用户使用 `/sudo` 后可在该轮执行白名单外命令，没有逐命令二次确认或回滚；命令在 server thread 上同步执行，白名单/`/sudo` 里不要放慢命令；
+- QQ 认证没有撤销命令，需要手动编辑 `config/qqagent/auth.json`；认证身份按群+成员隔离，不跨群；待处理回执在 reload/重启时丢失；
 - 模型/网关使用单 worker 和队列，慢模型会排队；将来再按 session 串行化扩线程；
 - 网关重连使用 Identify 而非 Resume，短时断线可能漏事件；
 - 其他动作类工具（踢人、白名单增删等）尚未作为独立工具实现；

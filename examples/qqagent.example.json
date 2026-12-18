@@ -32,7 +32,8 @@
     "tools": {
       "get_server_status": true,
       "list_players": true,
-      "execute_game_command": true
+      "execute_game_command": true,
+      "request_qq_auth": true
     },
     "gameCommands": {
       "commands": [

@@ -1,9 +1,15 @@
 package me.stellarletter.qqagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +54,50 @@ class AgentCoreTest {
         assertNull(sent.get());
     }
 
+    @Test
+    void unauthenticatedSudoIsRejectedBeforeTheModel() {
+        AtomicBoolean modelCalled = new AtomicBoolean();
+        AtomicReference<String> sent = new AtomicReference<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            modelCalled.set(true);
+            return finalTurn("不应该调用模型");
+        }, null, (group, content, messageId, seq) -> sent.set(content), (group, member) -> null);
+
+        core.handle(new GroupAtMessage("message-sudo", "group-1", "member-1", "小明", "/sudo say hi"));
+
+        assertFalse(modelCalled.get());
+        assertTrue(sent.get().contains("不能使用 /sudo"));
+    }
+
+    @Test
+    void authenticatedSudoStripsPrefixAndAddsServerContextNote() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> QQAuthRole.OWNER);
+
+        core.handle(new GroupAtMessage("message-sudo", "group-1", "member-1", "小明", "/sudo 把时间设为白天"));
+
+        assertEquals(1, requests.size());
+        List<JsonObject> messages = requests.get(0);
+        assertTrue(messages.stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("服主")));
+        assertTrue(messages.stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("本轮 sudo 授权=已使用")));
+        JsonObject user = messages.get(messages.size() - 1);
+        assertEquals("user", user.get("role").getAsString());
+        assertTrue(user.get("content").getAsString().contains("把时间设为白天"));
+        assertFalse(user.get("content").getAsString().contains("/sudo"));
+    }
+
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender) {
+        return core(model, invoker, sender, (group, member) -> null);
+    }
+
+    private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender,
+                                  BiFunction<String, String, QQAuthRole> authRoles) {
         AgentTool tool = new AgentTool() {
             @Override
             public ToolSpec spec() {
@@ -66,7 +115,15 @@ class AgentCoreTest {
                 invoker == null ? (call, request) -> ToolResult.ok(new JsonObject()) : invoker,
                 new ConversationStore(true, 8, 600, 256), policy,
                 new QQAgentPrompts.Content("system test", "群友「{nickname}」说：{message}"));
-        return new AgentCore(loop, sender, 1000, 160);
+        return new AgentCore(loop, sender, 1000, 160, authRoles);
+    }
+
+    private static List<JsonObject> snapshot(List<JsonObject> messages) {
+        List<JsonObject> copy = new ArrayList<>();
+        for (JsonObject message : messages) {
+            copy.add(message.deepCopy());
+        }
+        return copy;
     }
 
     private static ModelTurn finalTurn(String text) {

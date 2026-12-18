@@ -82,6 +82,7 @@ public final class QQAgentConfig {
         public boolean get_server_status = true;
         public boolean list_players = true;
         public boolean execute_game_command = false;
+        public boolean request_qq_auth = true;
     }
 
     /**
