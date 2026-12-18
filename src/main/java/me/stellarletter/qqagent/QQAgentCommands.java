@@ -7,6 +7,8 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -29,15 +31,26 @@ public final class QQAgentCommands {
      * The console and RCON both use the server-console name and the OWNER
      * permission set. In-game players (even OP level 4) and command blocks
      * fail at least one of these checks; functions inherit their invoking source.
+     *
+     * Fabric's command API rejects arbitrary lambda predicates, so this must
+     * stay wrapped by Fabric's PermissionPredicates.custom.
      */
-    private static final Predicate<CommandSourceStack> CONSOLE_ONLY = source -> {
+    static final Predicate<CommandSourceStack> CONSOLE_ONLY = PermissionPredicates.custom(context -> {
+        CommandSourceStack source = context.get(PermissionContext.COMMAND_SOURCE_STACK);
+        return isConsoleSource(source);
+    }, false);
+
+    private static boolean isConsoleSource(CommandSourceStack source) {
+        if (source == null) {
+            return false;
+        }
         String name = source.getTextName();
         return !source.isPlayer()
                 && source.getEntity() == null
                 && name != null
                 && CONSOLE_NAMES.contains(name)
                 && LevelBasedPermissionSet.OWNER.equals(source.permissions());
-    };
+    }
 
     private QQAgentCommands() {
     }

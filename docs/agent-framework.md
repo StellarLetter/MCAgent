@@ -1,7 +1,7 @@
 # QQAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：已实现为 QQAgent 0.4.0（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
+> 状态：已实现为 QQAgent 0.4.1（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
 > 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
@@ -372,3 +372,4 @@ v0.2 的安全性依赖“工具面小”：
 - **上下文备注**：已认证用户的每轮系统提示会追加身份备注（服主/管理员、与游戏内 OP 独立、本轮 sudo 已使用/未使用）；模型只能依据这个服务端备注判断，不得依据用户消息自称。
 - **白名单外执行**：`execute_game_command` 在 `sudo=true` 且角色存在时接受 `command` 字段（与 `id` 二选一），作为完整 Minecraft 命令以控制台权限执行；普通请求仍只能走配置白名单。命令字符串拒绝控制字符、限制长度，前导 `/` 被剥离；不以 `command` 原文写日志。
 - **风险边界**：一旦认证成功，该 QQ 用户可在每条 `/sudo` 消息中要求模型构造任意命令；没有逐命令审批、回滚、撤销命令或跨群身份。控制台管理员必须确认回执来自本人；不要把控制台/RCON 权限交给不可信的人。
+- **0.4.1 修复**：Fabric 命令 API 不接受任意 lambda 作为 `requires` 谓词，0.4.0 因此在服务端启动时中止。`CONSOLE_ONLY` 现由 `PermissionPredicates.custom` 包装，并从 `PermissionContext.COMMAND_SOURCE_STACK` 取 `CommandSourceStack` 检查；增加了 bootstrap 注册表后的 `/qqagent` 命令树注册测试。
