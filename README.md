@@ -117,7 +117,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 没有找到一个同时满足“**26.4 Fabric 服务端 + QQ 官方 Bot API 直连 + @ 消息调用 LLM + 查在线**”的现成 mod。最接近的参考：
 
-- **HuHoBot PenguinClient-Fabric**：直接接 QQ 官方网关（AppID/Secret、group_openid、群事件），有群管理/权限/白名单命令；Fabric 26.x 版本有 mc26.2.jar（Java 25）声明，但本次未确认 26.4；**没有对话 LLM**，只有敏感词审核。AGPL-3.0。仓库：<https://github.com/HuHoBot/PenguinClient-Fabric>。
+- **HuHoBot PenguinClient-Fabric**：直接接 QQ 官方网关（AppID/Secret、group_openid、群事件），有群管理/权限/白名单命令；Fabric 26.x 版本有 mc26.2.jar（Java 25）声明，但本次未确认支持 26.4；**未发现 @→LLM 对话能力**，有可选的 OpenAI 兼容敏感词二审。AGPL-3.0。仓库：<https://github.com/HuHoBot/PenguinClient-Fabric>。
 - **HuHoBot PenguinAgent**：QQ 官方 Bot + 插件内 LLM Agent（OpenAI 兼容、工具调用、人工审批、上下文压缩），但只支持 Spigot/Paper/Folia 1.20.5+，没有 Fabric 版。AGPL-3.0。仓库：<https://github.com/HuHoBot/PenguinAgent>。
 - **mc-ai-chat + dsh-mc-server-ops**：Fabric 26.1–26.3（未确认 26.4）的 MC 聊天 mod，把消息发到外部 DSH Agent；QQ 由 DSH 的 QQ 官方插件接收，再调用同一个 Agent。MIT。架构上与本任务最接近的“外部 Agent + 轻量 mod”，但依赖 DSH 宿主。仓库：<https://github.com/mogutofu/dsh-mc-ai-chat>、<https://github.com/mogutofu/dsh-mc-server-ops>。
 - **KuroBridge PureJE**：Fabric 1.20.1–1.21.11 / 26.1+ 服务端纯 Java WebSocket 服务端，接外部机器人框架；无内置 LLM，不直连 QQ 官方 API。MIT。仓库：<https://github.com/Kuro-Bridge/PureJE>。
