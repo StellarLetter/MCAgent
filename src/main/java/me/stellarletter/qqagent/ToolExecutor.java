@@ -40,16 +40,19 @@ public final class ToolExecutor implements ToolInvoker {
     public ToolResult execute(ToolCall call, AgentRequest request) {
         AgentTool tool = registry.find(call.name());
         if (tool == null) {
+            DetailedLog.event("tool-reject", "tool=" + safeName(call.name()) + " error=unknown tool");
             return ToolResult.error("unknown tool: " + safeName(call.name()));
         }
         JsonObject args;
         try {
             args = parseArguments(call.argumentsJson());
         } catch (RuntimeException e) {
+            DetailedLog.event("tool-reject", "tool=" + safeName(call.name()) + " error=arguments are not a JSON object");
             return ToolResult.error("arguments are not a JSON object");
         }
         String invalid = JsonSchemaValidator.validate(tool.spec().inputSchema(), args);
         if (invalid != null) {
+            DetailedLog.event("tool-reject", "tool=" + safeName(call.name()) + " error=invalid arguments: " + invalid);
             return ToolResult.error("invalid arguments: " + invalid);
         }
 
@@ -70,19 +73,23 @@ public final class ToolExecutor implements ToolInvoker {
             return ToolResult.ok(future.get(timeout.toMillis(), TimeUnit.MILLISECONDS));
         } catch (TimeoutException e) {
             future.cancel(false);
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=timeout after " + timeout.toMillis() + "ms");
             return ToolResult.error("tool timed out after " + timeout.toMillis() + "ms");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=interrupted");
             return ToolResult.error("tool execution interrupted");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             LOGGER.warn("QQAgent tool {} failed: {}", call.name(), cause.toString());
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=" + cause + "\n" + DetailedLog.stackTrace(cause));
             if (cause instanceof IllegalArgumentException) {
                 return ToolResult.error("invalid arguments: " + cause.getMessage());
             }
             return ToolResult.error("tool execution failed");
         } catch (Exception e) {
             LOGGER.warn("QQAgent tool {} failed: {}", call.name(), e.toString());
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=" + e + "\n" + DetailedLog.stackTrace(e));
             return ToolResult.error("tool execution failed");
         }
     }

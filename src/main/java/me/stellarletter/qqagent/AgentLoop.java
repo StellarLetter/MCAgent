@@ -69,16 +69,28 @@ public final class AgentLoop {
         }
         messages.add(message("user", QQAgentPrompts.renderUserMessage(prompts, nickname, request.content())));
 
+        DetailedLog.event("prompt", "message=" + request.messageId() + " system=" + DetailedLog.clip(systemPrompt, 8000));
         int toolCallsUsed = 0;
         for (int step = 1; step <= config.maxSteps; step++) {
             long remainingNanos = deadlineNanos - System.nanoTime();
             if (remainingNanos <= 1_000_000L) {
                 throw new Exception("agent request timed out");
             }
+            DetailedLog.event("model-request", "message=" + request.messageId() + " step=" + step
+                    + " messages=" + messages.size()
+                    + " tools=" + tools.specs().stream().map(ToolSpec::name).toList()
+                    + " remainingMs=" + (remainingNanos / 1_000_000L));
+            long modelStartedNanos = System.nanoTime();
             ModelTurn turn = model.complete(messages, tools.specs(), Duration.ofNanos(remainingNanos));
             if (turn == null) {
                 throw new Exception("model returned no turn");
             }
+            DetailedLog.event("model-turn", "message=" + request.messageId() + " step=" + step
+                    + " elapsedMs=" + ((System.nanoTime() - modelStartedNanos) / 1_000_000L)
+                    + " content=" + DetailedLog.clip(turn.content(), 4000)
+                    + " toolCalls=" + turn.toolCalls().stream()
+                    .map(call -> call.name() + "(" + DetailedLog.clip(call.argumentsJson(), 1000) + ")")
+                    .toList());
 
             if (!turn.hasToolCalls()) {
                 String finalText = turn.content() == null ? "" : turn.content().trim();
@@ -96,7 +108,13 @@ public final class AgentLoop {
             }
             messages.add(turn.assistantMessage());
             for (ToolCall call : turn.toolCalls()) {
+                long toolStartedNanos = System.nanoTime();
                 ToolResult result = toolInvoker.execute(call, request);
+                DetailedLog.event("tool-result", "message=" + request.messageId() + " step=" + step
+                        + " tool=" + call.name()
+                        + " elapsedMs=" + ((System.nanoTime() - toolStartedNanos) / 1_000_000L)
+                        + " args=" + DetailedLog.clip(call.argumentsJson(), 2000)
+                        + " result=" + DetailedLog.clip(result.toJson(), 4000));
                 JsonObject toolMessage = new JsonObject();
                 toolMessage.addProperty("role", "tool");
                 toolMessage.addProperty("tool_call_id", call.id());

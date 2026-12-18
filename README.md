@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.6.0）
+## 当前版本（0.6.1）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -18,7 +18,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **渐进式披露知识库**：`config/qqagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/qqagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
 - 认证记录持久化在 `config/qqagent/auth.json`，绑定记录持久化在 `config/qqagent/bindings.json`；待处理回执只在内存、10 分钟过期；
-- 模型最终回复以 `msg_id` 被动回复，一条消息最多一条最终回复；
+- 模型最终回复以 `msg_id` 被动回复；超过 `llm.maxReplyCodePoints`（每条上限）时按句末/逗号/空格边界拆成多条（同一条用户消息最多 5 条被动回复，`msg_seq` 递增），仍然超出时最后一条以 `…（后续内容过长，已省略）` 标出，不再无声截断；
 - 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的短期上下文，TTL 10 分钟、最多 256 个 session；只在内存，不持久化、不混用户；
 - 限流：3 秒冷却、6 次/分/用户、12 次/分/群；worker 队列 32；
 - `/qqagent reload`：异步重新读取配置与提示词、重建模型/工具/会话并重连 QQ 网关，不阻塞服务器主线程；
@@ -56,6 +56,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
     "apiKey": "<MODEL_API_KEY>",
     "model": "deepseek-flash",
     "timeoutSeconds": 20,
+    "maxOutputTokens": 2048,
+    "disableThinking": true,
     "maxReplyCodePoints": 160,
     "maxInputCodePoints": 1200
   },
@@ -64,6 +66,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
     "maxToolCalls": 4,
     "requestTimeoutSeconds": 30,
     "toolTimeoutSeconds": 2,
+    "detailedLog": true,
+    "detailedLogFile": "logs/qqagent-detailed.log",
     "history": {
       "enabled": true,
       "maxMessages": 8,
@@ -121,6 +125,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `tokenBase`：DSH 内置 SDK 和本机实测使用 `https://bots.qq.com`；官方文档当前示例写 `https://api.bot.qq.com`，保留可配置。
 - `apiBase`：生产环境默认 `https://api.sgroup.qq.com`；网关 URL 从 `/gateway` 返回值读取，不写死。
 - `llm.baseUrl`：OpenAI 兼容 API 的 base（例如 `https://api.deepseek.com`、`http://127.0.0.1:11434/v1`）；自动追加以 `/chat/completions` 结尾的 endpoint，也接受完整 endpoint。
+- `llm.maxOutputTokens`：请求里的 `max_tokens`，默认 2048（范围 64–8192）。注意推理 token（DeepSeek 推理模型的 `reasoning_content`）也计入这个预算：预算太小会在写出正文前被耗尽，表现为回答被截断、`finish_reason=length` 且正文为空，最终回复变成“助手暂时不可用”。0.6.1 起遇到 `finish_reason=length` 会记警告；若正文非空会给末尾补 `…`，正文为空则报错并在日志里提示提高上限或关闭思考。
+- `llm.disableThinking`：为 `true` 时请求体附加 `"thinking": {"type": "disabled"}`（DeepSeek 推理模型可用；2026-12-18 实测 `deepseek-flash` 有效，响应里不再有 `reasoning_content`）。默认 `false`，避免其他 OpenAI 兼容服务因未知字段报错；使用 `deepseek-flash` 时建议开启。
+- `llm.maxReplyCodePoints`：单条 QQ 回复的最大码点数（默认 160，范围 40–1000）。超长回复会按句末（。！？；…等）→ 逗号/顿号/空格 → 硬切的优先级拆成多条被动回复，`msg_seq` 依次为 1..5；超过 5 条的部分省略，最后一条以 `…（后续内容过长，已省略）` 结尾。
+- `agent.detailedLog` / `agent.detailedLogFile`：详细日志开关（默认 true）与文件路径（默认 `logs/qqagent-detailed.log`，相对服务端目录；绝对路径也接受）。详细日志每行一条事件，带时间、线程和类别（`receive`/`request`/`prompt`/`model-request`/`llm-request`/`llm-response`/`tool-result`/`reply`/`reply-sent`/`drop`/`error` 等），记录 QQ 消息文本、系统提示词、模型请求摘要与原始回复（含 reasoning 与 usage）、工具参数/结果、回复分段与发送结果；多行内容以 `\n` 转义在同一行。文件超过 8 MB 时下次打开会滚动为 `<文件名>.1`。开启后 `reload` 立即切换（config 重新读取后调用），关闭后不再写入。**注意：该文件含 QQ 消息与模型文本，属于调试数据，不要公开分享；appSecret、API key、access token 不会写入。**
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/qqagent auth`。
 - `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/qqagent bind`。
@@ -224,7 +232,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.6.0.jar`。
+产物：`build/libs/QQAgent-0.6.1.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -238,7 +246,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 3. 限流通过后投递到容量 32 的单线程队列 `QQAgent-Worker`；队列满/限流丢弃并计数；
 4. AgentLoop 把当前消息与同用户短期上下文交给模型，模型可返回原生 `tool_calls`；
 5. ToolExecutor 校验参数，将工具放到 server thread 执行（单次超时 2 秒），把 JSON 工具结果作为 role:"tool" 消息回给模型；最多 4 步/4 次工具调用；
-6. 模型给出最终文本后，清洗（颜色码/控制字符/URL/超长）并以 `POST /v2/groups/{group_openid}/messages` + `msg_id` + `msg_seq=1` 被动回复；
+6. 模型给出最终文本后，清洗（颜色码/控制字符/URL）并按 `llm.maxReplyCodePoints` 拆成最多 5 条（句末优先，`msg_seq=1..N`），以 `POST /v2/groups/{group_openid}/messages` + `msg_id` 被动回复；超过 5 条的部分省略并在最后一条标出 `…（后续内容过长，已省略）`；
 7. 模型调用、解析、工具或超时出错时回复保守的“助手暂时不可用，请稍后再试。”，不会编造服务器数据。
 
 当前实现不做 `!online` 之类的确定性命令快路径；在线人数等由模型调用 `get_server_status` 获取后作答。模型没有工具之外的服务器访问能力。
@@ -255,7 +263,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - `request_qq_auth` 只生成待批准回执，不能自行授予角色；批准路径是仅控制台/RCON 的 `/qqagent auth`。认证文件 `config/qqagent/auth.json` 保存 QQ 组/成员 openid 与角色，和 Minecraft OP/玩家身份无关。
 - `request_qq_bind` 只生成待批准回执，不能自行绑定；批准路径是玩家本人在游戏内执行的 `/qqagent bind`（仅真实玩家，无需 OP；控制台/命令方块不行）。绑定文件 `config/qqagent/bindings.json` 保存 QQ 组/成员 openid 与游戏账号 UUID/名字，不授予任何游戏权限；一个游戏账号只能绑定一个 QQ 身份，一个 QQ 身份可绑定多个游戏账号。
 - `AgentModel` 保留并原样回放 assistant tool-call 消息（含可能的 reasoning 字段），工具结果最多回填到模型，不单独发 QQ。
-- QQ 内容不写日志（只写消息 id、群 openid、认证成员 openid 和错误摘要）；token、secret、API key 不写日志。
+- 默认的 Minecraft 日志不写 QQ 消息文本（只写消息 id、群 openid、认证成员 openid 和错误摘要）；详细日志文件（`agent.detailedLog`，默认写入 `logs/qqagent-detailed.log`）为调试用途会记录消息文本、提示词、模型回复与工具参数/结果，注意不要公开分享该文件；token、secret、API key 不写入任何日志。
 - 会话按 `(group_openid, member_openid)` 隔离，只保存 user/assistant 最终文本；不把工具流量保存到历史；会话不持久化到磁盘。
 
 ## 网络出口判断
@@ -287,6 +295,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
   - 这两个失败都发生在服务端启动/命令树校验阶段，纯业务单测不会触发。我此前只确认 jar 可编译、普通单测通过和 localtest jar 已替换，没有真正启动服务端，导致连续漏检。
 - v0.5.0 已通过 `gradlew.bat test`（69 个测试）并构建；服务端命令树注册和知识库工具的实际运行尚未在重启后的 26.4 服务端上验证（本地测试服是共享资源，不擅自重启）。v0.4.3 的旧联调状态：控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行仍待验证。
 - v0.6.0 已通过 `gradlew.bat test`（78 个测试）并构建；QQ 绑定（`request_qq_bind` 工具、游戏内 `/qqagent bind` 无需 OP、身份备注中的绑定信息）尚待重启后的 26.4 服务端与真实 QQ 群联调验证。
+- v0.6.1（2026-12-18）：修复回复被截断/丢失。① `deepseek-flash` 是思考模型，`reasoning_content` 的 token 也计入 `max_tokens`（实测 512 时一次简单问答的推理就占 136 token，正文会被截断；预算耗尽时正文为空，最终回复落到“助手暂时不可用”，即 `/sudo` 执行成功但回复丢失的现象）。新增 `llm.maxOutputTokens`（默认 2048）与 `llm.disableThinking`（请求附加 `thinking:{"type":"disabled"}`，实测 `deepseek-flash` 有效、不再返回 reasoning），并对 `finish_reason=length` 记警告、非空正文补 `…`、空正文报错提示。② 最终回复清洗后不再无声截断，改为按句末/逗号/空格边界拆成最多 5 条被动回复（`msg_seq` 1..5），仍超出时最后一条以 `…（后续内容过长，已省略）` 结尾。③ 新增 `agent.detailedLog` / `agent.detailedLogFile`（默认开启，`logs/qqagent-detailed.log`）详细日志文件：记录消息文本、提示词、模型请求/响应（usage、reasoning、finish_reason）、工具参数/结果、回复分段与发送结果、丢弃/错误。`gradlew.bat test` 89 个测试通过；0.6.1 jar 已同步到 localtest mods（旧 0.6.0 已删），**需重启服务端加载**；localtest `config/qqagent.json` 已加 `maxOutputTokens: 2048`、`disableThinking: true`、`detailedLog: true`。
 - 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`（`request_qq_bind` 未显式写入配置，按默认 `true` 生效），白名单初始只有 `list`、`time_query`（26.4 的 `time query` 子参数已从 `daytime` 改为 `time`，配置示例已更新为 `time query time`）；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证或绑定记录，`auth.json`、`bindings.json` 初始不存在。
 
 ## 已知限制 / 下一步

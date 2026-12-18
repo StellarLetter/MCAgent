@@ -39,6 +39,10 @@ public final class QQAgentConfig {
         public String apiKey = "";
         public String model = "deepseek-chat";
         public int timeoutSeconds = 20;
+        /** Upper bound for max_tokens. Reasoning tokens (deepseek-flash etc.) also count against it. */
+        public int maxOutputTokens = 2048;
+        /** Send thinking={"type":"disabled"} (DeepSeek reasoning models). Off by default for other providers. */
+        public boolean disableThinking = false;
         public int maxReplyCodePoints = 160;
         public int maxInputCodePoints = 1200;
 
@@ -59,6 +63,10 @@ public final class QQAgentConfig {
         public int maxToolCalls = 4;
         public int requestTimeoutSeconds = 30;
         public int toolTimeoutSeconds = 2;
+        /** Write a separate detailed trace file (messages, prompts, model replies, tool results). */
+        public boolean detailedLog = true;
+        /** Detailed log path; relative paths are resolved against the server directory. */
+        public String detailedLogFile = "logs/qqagent-detailed.log";
         public History history = new History();
         public RateLimit rateLimit = new RateLimit();
         public Tools tools = new Tools();
@@ -164,6 +172,7 @@ public final class QQAgentConfig {
         String envKey = firstNonBlank(env("QQAGENT_LLM_API_KEY"), env("DEEPSEEK_API_KEY"));
         llm.apiKey = firstNonBlank(llm.apiKey, envKey);
         llm.timeoutSeconds = clamp(llm.timeoutSeconds, 5, 120);
+        llm.maxOutputTokens = clamp(llm.maxOutputTokens, 64, 8192);
         llm.maxReplyCodePoints = clamp(llm.maxReplyCodePoints, 40, 1000);
         llm.maxInputCodePoints = clamp(llm.maxInputCodePoints, 100, 4000);
 
@@ -193,6 +202,7 @@ public final class QQAgentConfig {
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
         agent.toolTimeoutSeconds = clamp(agent.toolTimeoutSeconds, 1, 10);
+        agent.detailedLogFile = firstNonBlank(agent.detailedLogFile, "logs/qqagent-detailed.log");
         agent.history.maxMessages = clamp(agent.history.maxMessages, 2, 20);
         agent.history.ttlSeconds = clamp(agent.history.ttlSeconds, 60, 3600);
         agent.history.maxSessions = clamp(agent.history.maxSessions, 16, 2048);

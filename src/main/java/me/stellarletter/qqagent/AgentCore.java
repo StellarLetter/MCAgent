@@ -13,6 +13,8 @@ import org.slf4j.LoggerFactory;
  */
 public final class AgentCore {
     public static final String FALLBACK_REPLY = "助手暂时不可用，请稍后再试。";
+    /** A single user message can be answered with at most this many passive QQ replies. */
+    public static final int MAX_PASSIVE_REPLIES = 5;
     private static final Logger LOGGER = LoggerFactory.getLogger("QQAgent");
 
     private final AgentLoop loop;
@@ -55,21 +57,30 @@ public final class AgentCore {
         }
         String input = TextSanitizer.cleanInput(message.content(), maxInputCodePoints);
         QQAuthRole role = authRoles.apply(message.groupOpenId(), message.memberOpenId());
+        DetailedLog.event("receive", "message=" + message.id()
+                + " group=" + message.groupOpenId()
+                + " member=" + message.memberOpenId()
+                + " nickname=" + DetailedLog.clip(message.nickname(), 40)
+                + " role=" + (role == null ? "none" : role.name())
+                + " input=" + DetailedLog.clip(input, 2000));
         boolean sudo = false;
         if (hasSudoPrefix(input)) {
             if (role == null) {
                 // Do not let an unauthenticated message reach the model with a sudo-looking prefix.
+                DetailedLog.event("reject", "message=" + message.id() + " unauthenticated /sudo");
                 send(message, "你的 QQ 账号还没有通过服务器控制台认证，不能使用 /sudo。");
                 return;
             }
             String rest = input.substring(5).trim();
             if (rest.isEmpty()) {
+                DetailedLog.event("reject", "message=" + message.id() + " empty /sudo request");
                 send(message, "用法：/sudo <请求内容>");
                 return;
             }
             input = rest;
             sudo = true;
         }
+        DetailedLog.event("request", "message=" + message.id() + " sudo=" + sudo + " input=" + DetailedLog.clip(input, 2000));
         AgentRequest request = new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
                 message.nickname(), input, role, sudo, bindings.apply(message.groupOpenId(), message.memberOpenId()));
         try {
@@ -82,7 +93,9 @@ public final class AgentCore {
             if (!active) {
                 return;
             }
-            LOGGER.warn("QQAgent agent failed for message {}: {}", message.id(), e.toString());
+            LOGGER.warn("QQAgent agent failed for message {}: {}", message.id(), e.toString(), e);
+            DetailedLog.event("error", "message=" + message.id() + " error=" + e
+                    + "\n" + DetailedLog.stackTrace(e));
             send(message, FALLBACK_REPLY);
         }
     }
@@ -98,15 +111,28 @@ public final class AgentCore {
         if (!active) {
             return;
         }
-        String safe = TextSanitizer.sanitizeReply(raw, maxReplyCodePoints);
+        String safe = TextSanitizer.sanitizeReply(raw);
         if (safe.isBlank()) {
             safe = FALLBACK_REPLY;
         }
-        try {
-            sender.sendGroupMessage(message.groupOpenId(), safe, message.id(), 1);
-        } catch (Exception e) {
-            // message.id() is not sensitive; keep the group openid out of ordinary logs.
-            LOGGER.warn("QQAgent reply failed for message {}: {}", message.id(), e.toString());
+        List<String> parts = TextSanitizer.splitReply(safe, maxReplyCodePoints, MAX_PASSIVE_REPLIES);
+        DetailedLog.event("reply", "message=" + message.id() + " sanitizedLength="
+                + safe.codePointCount(0, safe.length()) + " parts=" + parts.size()
+                + " maxPartCodePoints=" + maxReplyCodePoints + " text=" + DetailedLog.clip(safe, 4000));
+        for (int i = 0; i < parts.size(); i++) {
+            try {
+                sender.sendGroupMessage(message.groupOpenId(), parts.get(i), message.id(), i + 1);
+                DetailedLog.event("reply-sent", "message=" + message.id() + " seq=" + (i + 1) + "/" + parts.size()
+                        + " length=" + parts.get(i).codePointCount(0, parts.get(i).length())
+                        + " text=" + DetailedLog.clip(parts.get(i), 4000));
+            } catch (Exception e) {
+                // message.id() is not sensitive; keep the group openid out of ordinary logs.
+                LOGGER.warn("QQAgent reply part {}/{} failed for message {}: {}",
+                        i + 1, parts.size(), message.id(), e.toString());
+                DetailedLog.event("reply-error", "message=" + message.id() + " seq=" + (i + 1) + "/" + parts.size()
+                        + " error=" + e + "\n" + DetailedLog.stackTrace(e));
+                break;
+            }
         }
     }
 }

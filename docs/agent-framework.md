@@ -232,7 +232,9 @@ return fallback("我没能在限定步骤内完成，请稍后再试。")
 | `agent.maxToolCalls` | 4 | 同上 |
 | 模型请求超时 | 30 秒 | 超时 fallback |
 | 单次工具超时 | 2 秒 | 把错误交给模型，允许它解释失败 |
-| 最终回复长度 | 沿用 `llm.maxReplyCodePoints` | 清洗后截断 |
+| 最终回复长度 | 每条沿用 `llm.maxReplyCodePoints` | 清洗后按句末/逗号边界拆成最多 5 条被动回复（`msg_seq` 递增）；再超出时最后一条以 `…（后续内容过长，已省略）` 结尾，不再无声截断 |
+| 模型输出 token 上限 | `llm.maxOutputTokens`（默认 2048） | 传给 `max_tokens`；推理 token 也计入，`finish_reason=length` 时记警告并给可见回复补 `…`，正文为空则报错 |
+| 详细日志 | `agent.detailedLog`（默认开，`logs/qqagent-detailed.log`） | 独立文件记录消息文本、提示词、模型请求/回复、工具参数/结果和发送结果 |
 
 - 模型调用失败、JSON/schema 失败、工具连续失败、主线程任务超时：统一走保守 fallback，不把异常栈、prompt、key、服务器内部错误发给群。
 - QQ 发送失败：记录错误并放弃本次回复（不重试，避免重复消息和被动回复次数耗尽）。

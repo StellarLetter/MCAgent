@@ -10,6 +10,8 @@
     "apiKey": "<MODEL_API_KEY>",
     "model": "deepseek-chat",
     "timeoutSeconds": 20,
+    "maxOutputTokens": 2048,
+    "disableThinking": false,
     "maxReplyCodePoints": 160,
     "maxInputCodePoints": 1200
   },
@@ -18,6 +20,8 @@
     "maxToolCalls": 4,
     "requestTimeoutSeconds": 30,
     "toolTimeoutSeconds": 2,
+    "detailedLog": true,
+    "detailedLogFile": "logs/qqagent-detailed.log",
     "history": {
       "enabled": true,
       "maxMessages": 8,

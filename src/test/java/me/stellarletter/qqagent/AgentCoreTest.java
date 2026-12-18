@@ -31,6 +31,40 @@ class AgentCoreTest {
     }
 
     @Test
+    void longReplyIsSentAsSeveralPassiveRepliesWithIncreasingSeq() {
+        List<String> contents = new ArrayList<>();
+        List<Integer> seqs = new ArrayList<>();
+        String reply = "这是一句比较长的回答内容。".repeat(20);
+        AgentCore core = core((messages, tools, timeout) -> finalTurn(reply), null,
+                (group, content, messageId, seq) -> {
+                    contents.add(content);
+                    seqs.add(seq);
+                });
+
+        core.handle(MESSAGE);
+
+        assertTrue(contents.size() > 1);
+        assertEquals(reply, String.join("", contents));
+        for (int i = 0; i < contents.size(); i++) {
+            assertEquals(i + 1, seqs.get(i));
+            assertTrue(contents.get(i).codePointCount(0, contents.get(i).length()) <= 160);
+        }
+    }
+
+    @Test
+    void replyBeyondFivePartsIsMarkedAsTruncated() {
+        List<String> contents = new ArrayList<>();
+        String reply = "简".repeat(900);
+        AgentCore core = core((messages, tools, timeout) -> finalTurn(reply), null,
+                (group, content, messageId, seq) -> contents.add(content));
+
+        core.handle(MESSAGE);
+
+        assertEquals(AgentCore.MAX_PASSIVE_REPLIES, contents.size());
+        assertTrue(contents.get(contents.size() - 1).endsWith(TextSanitizer.TRUNCATED_MARKER));
+    }
+
+    @Test
     void modelFailureGetsFallback() {
         AtomicReference<String> sent = new AtomicReference<>();
         AgentCore core = core((messages, tools, timeout) -> {

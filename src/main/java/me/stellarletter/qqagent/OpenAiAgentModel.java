@@ -10,6 +10,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -21,6 +24,7 @@ import com.google.gson.JsonParser;
  * verbatim, including provider-specific reasoning fields.
  */
 public final class OpenAiAgentModel implements AgentModel {
+    private static final Logger LOGGER = LoggerFactory.getLogger("QQAgent");
     private final QQAgentConfig.Llm config;
     private final HttpClient http;
 
@@ -47,7 +51,14 @@ public final class OpenAiAgentModel implements AgentModel {
         }
         requestBody.addProperty("stream", false);
         requestBody.addProperty("temperature", 0.2);
-        requestBody.addProperty("max_tokens", 512);
+        requestBody.addProperty("max_tokens", config.maxOutputTokens);
+        if (config.disableThinking) {
+            // DeepSeek reasoning models (e.g. deepseek-flash) count reasoning tokens against
+            // max_tokens; with a small budget the visible answer can be cut off or come back empty.
+            JsonObject thinking = new JsonObject();
+            thinking.addProperty("type", "disabled");
+            requestBody.add("thinking", thinking);
+        }
 
         Duration configured = Duration.ofSeconds(config.timeoutSeconds);
         Duration effective = timeout == null || timeout.compareTo(configured) > 0 ? configured : timeout;
@@ -63,8 +74,16 @@ public final class OpenAiAgentModel implements AgentModel {
             request.header("Authorization", "Bearer " + config.apiKey);
         }
 
+        long startedNanos = System.nanoTime();
+        DetailedLog.event("llm-request", "model=" + config.model + " url=" + config.chatCompletionsUrl()
+                + " messages=" + messages.size() + " tools=" + (tools == null ? 0 : tools.size())
+                + " max_tokens=" + config.maxOutputTokens + " disableThinking=" + config.disableThinking);
         HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
+        DetailedLog.event("llm-http", "status=" + response.statusCode() + " elapsedMs=" + elapsedMs
+                + " bodyLength=" + response.body().length());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            DetailedLog.event("llm-error", "status=" + response.statusCode() + " body=" + DetailedLog.clip(response.body(), 2000));
             throw new IOException("LLM HTTP " + response.statusCode() + ": " + abbreviate(response.body()));
         }
 
@@ -94,6 +113,28 @@ public final class OpenAiAgentModel implements AgentModel {
 
         String content = GroupAtMessage.str(message, "content", "");
         List<ToolCall> toolCalls = parseToolCalls(message);
+        String finishReason = GroupAtMessage.str(choice, "finish_reason", "");
+        DetailedLog.event("llm-response", "finishReason=" + finishReason
+                + " usage=" + (root.has("usage") ? root.get("usage").toString() : "{}")
+                + " contentLength=" + content.codePointCount(0, content.length())
+                + " reasoningLength=" + GroupAtMessage.str(message, "reasoning_content", "").codePointCount(0,
+                GroupAtMessage.str(message, "reasoning_content", "").length())
+                + " content=" + DetailedLog.clip(content, 4000)
+                + " reasoning=" + DetailedLog.clip(GroupAtMessage.str(message, "reasoning_content", ""), 1500)
+                + " toolCalls=" + toolCalls.stream()
+                .map(call -> call.name() + "(" + DetailedLog.clip(call.argumentsJson(), 1000) + ")")
+                .toList());
+        if ("length".equals(finishReason)) {
+            if (toolCalls.isEmpty() && content.isBlank()) {
+                throw new IOException("LLM output hit max_tokens (finish_reason=length) before any answer; "
+                        + "raise llm.maxOutputTokens or set llm.disableThinking=true");
+            }
+            LOGGER.warn("QQAgent LLM response was cut off (finish_reason=length); "
+                    + "raise llm.maxOutputTokens or set llm.disableThinking=true");
+            if (!content.isBlank()) {
+                content = content.stripTrailing() + "…";
+            }
+        }
         if (toolCalls.isEmpty() && content.isBlank()) {
             throw new IOException("LLM returned an empty message");
         }

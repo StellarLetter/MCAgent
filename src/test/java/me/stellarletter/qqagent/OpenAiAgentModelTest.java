@@ -84,6 +84,46 @@ class OpenAiAgentModelTest {
     }
 
     @Test
+    void sendsConfiguredMaxTokensAndThinkingDisabledFlag() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        server = startServer(requestBody, new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"好的。\"}", "stop");
+        QQAgentConfig.Llm llm = llm(server);
+        llm.maxOutputTokens = 4096;
+        llm.disableThinking = true;
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+
+        model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5));
+
+        JsonObject sent = JsonParser.parseString(requestBody.get()).getAsJsonObject();
+        assertEquals(4096, sent.get("max_tokens").getAsInt());
+        assertEquals("disabled", sent.getAsJsonObject("thinking").get("type").getAsString());
+    }
+
+    @Test
+    void outputCutBeforeAnyContentIsReportedAsTruncation() throws Exception {
+        server = startServer(new AtomicReference<>(), new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"\"}", "length");
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        IOException error = assertThrows(IOException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertTrue(error.getMessage().contains("maxOutputTokens"));
+    }
+
+    @Test
+    void outputCutMidReplyIsMarkedWithEllipsis() throws Exception {
+        server = startServer(new AtomicReference<>(), new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"被截断的回答\"}", "length");
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        ModelTurn turn = model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5));
+
+        assertEquals("被截断的回答…", turn.content());
+    }
+
+    @Test
     void malformedToolCallIsRejected() throws Exception {
         server = startServer(new AtomicReference<>(), new AtomicReference<>(),
                 "{\"role\":\"assistant\",\"content\":\"\","

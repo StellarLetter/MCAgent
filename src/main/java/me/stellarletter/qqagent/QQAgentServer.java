@@ -125,20 +125,44 @@ public final class QQAgentServer {
             // Keep the old runtime: a typo in the config/prompt files should not take the bot offline.
             lifecycleStatus = (runtime == null ? "start failed: " : "reload failed (kept old): ") + e.getMessage();
             LOGGER.error("QQAgent reload config/prompt load failed; keeping old runtime: {}", e.toString());
+            DetailedLog.event("lifecycle", "reload failed reason=" + reason + " error=" + e);
             return;
         }
         loadedConfig = newConfig;
+        DetailedLog.configure(
+                server.getServerDirectory().resolve(newConfig.agent.detailedLogFile),
+                newConfig.enabled && newConfig.agent.detailedLog);
+        DetailedLog.event("lifecycle", "reload reason=" + reason
+                + " enabled=" + newConfig.enabled
+                + " model=" + newConfig.llm.model
+                + " baseUrl=" + newConfig.llm.baseUrl
+                + " maxOutputTokens=" + newConfig.llm.maxOutputTokens
+                + " disableThinking=" + newConfig.llm.disableThinking
+                + " maxReplyCodePoints=" + newConfig.llm.maxReplyCodePoints
+                + " timeoutSeconds=" + newConfig.llm.timeoutSeconds
+                + " maxSteps=" + newConfig.agent.maxSteps
+                + " maxToolCalls=" + newConfig.agent.maxToolCalls
+                + " requestTimeoutSeconds=" + newConfig.agent.requestTimeoutSeconds
+                + " toolTimeoutSeconds=" + newConfig.agent.toolTimeoutSeconds
+                + " tools=" + newConfig.agent.tools.get_server_status + "," + newConfig.agent.tools.list_players
+                + "," + newConfig.agent.tools.execute_game_command + "," + newConfig.agent.tools.request_qq_auth
+                + "," + newConfig.agent.tools.request_qq_bind
+                + " knowledge=" + newConfig.agent.knowledge.enabled
+                + " detailedLog=" + newConfig.agent.detailedLog
+                + " detailedLogFile=" + newConfig.agent.detailedLogFile);
 
         if (!newConfig.enabled) {
             stopOldRuntime();
             lifecycleStatus = "disabled (enabled=false)";
             LOGGER.info("QQAgent is disabled in config/{}", QQAgentConfig.FILE_NAME);
+            DetailedLog.event("lifecycle", "disabled (enabled=false)");
             return;
         }
         if (newConfig.appId.isBlank() || newConfig.appSecret.isBlank()) {
             stopOldRuntime();
             lifecycleStatus = "missing appId/appSecret";
             LOGGER.error("QQAgent enabled but appId/appSecret are empty; nothing connected");
+            DetailedLog.event("lifecycle", "missing appId/appSecret; nothing connected");
             return;
         }
 
@@ -148,6 +172,7 @@ public final class QQAgentServer {
         } catch (Exception e) {
             lifecycleStatus = (runtime == null ? "start failed: " : "reload failed (kept old): ") + e;
             LOGGER.error("QQAgent runtime construction failed; keeping old runtime: {}", e.toString());
+            DetailedLog.event("lifecycle", "runtime construction failed: " + e + "\n" + DetailedLog.stackTrace(e));
             return;
         }
 
@@ -191,6 +216,8 @@ public final class QQAgentServer {
         LOGGER.info("QQAgent started: LLM model={} @ {}, tools={}, allowed groups={}",
                 newConfig.llm.model, newConfig.llm.baseUrl, next.tools.names(),
                 newConfig.allowedGroupOpenIds.isEmpty() ? "ANY (discovery mode)" : newConfig.allowedGroupOpenIds.size());
+        DetailedLog.event("lifecycle", "started llm=" + newConfig.llm.model + " tools=" + next.tools.names()
+                + " allowedGroups=" + (newConfig.allowedGroupOpenIds.isEmpty() ? "ANY" : newConfig.allowedGroupOpenIds.size()));
     }
 
     private void stopOldRuntime() {
@@ -219,6 +246,8 @@ public final class QQAgentServer {
             if (warnedGroups.add(message.groupOpenId())) {
                 LOGGER.info("QQAgent ignores group {}: not in allowedGroupOpenIds", message.groupOpenId());
             }
+            DetailedLog.event("drop", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " reason=group not allowed");
             return;
         }
         if (discoveredGroups.add(message.groupOpenId())) {
@@ -232,20 +261,26 @@ public final class QQAgentServer {
             seenMessages.entrySet().removeIf(entry -> entry.getValue() < cutoff);
         }
         if (seenMessages.putIfAbsent(message.id(), now) != null) {
+            DetailedLog.event("drop", "message=" + message.id() + " reason=duplicate delivery");
             return; // the same group message can be pushed more than once
         }
 
         String userKey = message.groupOpenId() + "|" + message.memberOpenId();
         if (!source.rateLimiter.tryAcquire(userKey, message.groupOpenId(), System.nanoTime())) {
             rateLimited.incrementAndGet();
+            DetailedLog.event("drop", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " reason=rate limited");
             return;
         }
 
         try {
+            DetailedLog.event("queue", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId());
             source.agentExecutor.execute(() -> source.agentCore.handle(message));
         } catch (RejectedExecutionException e) {
             queueDropped.incrementAndGet();
             LOGGER.warn("QQAgent worker queue is full; dropping message {}", message.id());
+            DetailedLog.event("drop", "message=" + message.id() + " reason=worker queue full");
         }
     }
 

@@ -56,6 +56,10 @@ public final class QQApiClient implements ReplySender {
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        DetailedLog.event("qq-http", "op=sendGroupMessage status=" + response.statusCode()
+                + " messageSeq=" + msgSeq
+                + " contentLength=" + content.codePointCount(0, content.length())
+                + " body=" + DetailedLog.clip(response.body(), 1000));
         parseAndCheck(response, "send group message");
     }
 
