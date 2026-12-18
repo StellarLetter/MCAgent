@@ -127,7 +127,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 ### execute_game_command 白名单
 
-`agent.tools.execute_game_command` 默认 `false`。开启前请先配置 `agent.gameCommands.commands`；白名单为空时不会注册工具。每条命令包含：
+`agent.tools.execute_game_command` 默认 `false`。开启前请先配置 `agent.gameCommands.commands`；白名单为空时不会注册工具。**注意：工具注册要求 `agent.tools.execute_game_command=true` 且 `gameCommands.commands` 非空，两个条件缺一不可；只写 whitelist 而保留开关为 false，模型看不到 `execute_game_command`（只会看到 status/list/request_qq_auth）。改完配置要 `/qqagent reload` 或重启。** 每条命令包含：
 
 - `id`：模型在工具参数中使用的命令 id，必须唯一；
 - `description`：模型看到的说明；
