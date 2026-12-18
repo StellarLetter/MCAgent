@@ -58,9 +58,15 @@
         {
           "id": "time_query",
           "description": "查询当前世界时间",
-          "command": "time query daytime"
+          "command": "time query time"
         }
       ]
+    },
+    "knowledge": {
+      "enabled": true,
+      "requireReadBeforeCommand": true,
+      "autoReload": true,
+      "maxEntryChars": 6000
     }
   }
 }

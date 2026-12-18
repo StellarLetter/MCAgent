@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.4.3）
+## 当前版本（0.5.0）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -14,6 +14,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **`execute_game_command`**：执行 `config/qqagent.json` 中 `agent.gameCommands.commands` 白名单里的 Minecraft 指令；工具默认不启用，且不能执行白名单外的命令；
 - **QQ 自助认证**：用户 @ 机器人明确请求认证时，`request_qq_auth` 生成回执号；只有服务端控制台/RCON 执行 `/qqagent auth <回执号> [owner|admin]` 才生效，与游戏内玩家/OP 身份独立；
 - **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令；未认证用户会被直接拒绝；
+- **渐进式披露知识库**：`config/qqagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/qqagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
 - 认证记录持久化在 `config/qqagent/auth.json`；待处理回执只在内存、10 分钟过期；
 - 模型最终回复以 `msg_id` 被动回复，一条消息最多一条最终回复；
@@ -100,6 +101,12 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
           }
         }
       ]
+    },
+    "knowledge": {
+      "enabled": true,
+      "requireReadBeforeCommand": true,
+      "autoReload": true,
+      "maxEntryChars": 6000
     }
   }
 }
@@ -125,13 +132,28 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 文件不存在时自动生成默认内容；修改后执行 `/qqagent reload`（或重启）生效。用户消息模板采用一次替换，不会递归展开用户输入里的占位符。系统提示词为空、用户模板缺少 `{message}` 时，reload 会保留旧 runtime 并在日志中报错。
 
+### 知识库（渐进式披露）
+
+知识库位于 `config/qqagent/kb/`，每个子目录是一个知识库（`<base-id>/base.json` + 每个条目一个 `.md` 文件）。`base.json` 的 `role` 为 `general` 或 `commands`；指令库（`commands`）中每个条目的 frontmatter 用 `command`（必需）和 `aliases` 声明对应的指令根，例如 `command: give` 或 `command: //set`。条目格式与示例见 [docs/knowledge-base.md](docs/knowledge-base.md)。
+
+- 默认附带三个知识库（资源打包在 jar 的 `qqagent/kb-defaults/`）：`mc-common`（我的世界游戏知识常识，来源 Minecraft Wiki）、`mc-commands`（游戏指令：原版指令来自 Minecraft Wiki，第三方 mod 指令来自 README/Modrinth/官方文档，自研 mod 指令由本 mod 仓库文档整理）、`server`（本服务器必要知识，11 条已逐条经服主审批）。首次启动且 `config/qqagent/kb` 不存在时会自动释放默认内容；已存在的目录不会被覆盖，方便直接编辑。
+- **渐进式披露**：系统提示只注入知识库目录（名称、简介、条目数和指令前必读规则），条目正文不进入提示。模型角度先用 `knowledge_list` 列出知识库/条目或按关键词搜索，再用 `knowledge_read(kb, id)` 读取全文。
+- **执行指令前必读（服务端强制）**：`execute_game_command`（白名单 `id` 或 sudo `command`）在执行前会检查本轮请求内是否 `knowledge_read` 过对应指令条目；`execute ... run ...` / `return run ...` 还必须读内层指令条目。指令根按聊天输入形式匹配（`give`、`//set`、`qqagent` 等），大小写/命名空间按 `CommandRoots` 归一化。未读或 `mc-commands` 缺少该指令条目时会拒绝执行；新增指令白名单/新 mod 指令时要同时补 `.md` 条目。
+- **热重载**：
+  - `/qqagent kb reload`：只重读知识库并原子换快照，不重连 QQ 网关、不清会话；
+  - `/qqagent reload`：全量重载（配置/提示词/认证/知识库）并重连网关；
+  - `agent.knowledge.autoReload=true`（默认）：每条 QQ 消息前做一次廉价的文件指纹检查（1 秒节流），改了 `kb/` 下的文件后下一条消息自动生效。
+- **新建知识库**：`/qqagent kb create <id> <名称>` 创建空骨架并提交重载（id 为小写字母/数字/下划线/连字符，1–32 位）；也可以手动建目录写 `base.json`，再放 `.md` 条目。`/qqagent kb`、`/qqagent kb list` 查看摘要/详细列表。
+- 配置：`agent.knowledge.enabled`（默认 true，false 时不注册知识工具、不注入目录、也不做指令前必读校验）、`requireReadBeforeCommand`（默认 true）、`autoReload`（默认 true）、`maxEntryChars`（读取时单条正文上限，默认 6000，范围 500–20000）。单条正文超出时截断并标记 `truncated`。
+- 默认指令条目共 255 条（103 个原版根 + 130 个 WorldEdit 指令组 + 22 个 mod/自研指令；另有 `base.json`）；若指令库缺失或被删，受 `requireReadBeforeCommand` 保护的指令会被拒绝，请恢复条目或补充后再执行。
+
 ### execute_game_command 白名单
 
 `agent.tools.execute_game_command` 默认 `false`。开启前请先配置 `agent.gameCommands.commands`；白名单为空时不会注册工具。**注意：工具注册要求 `agent.tools.execute_game_command=true` 且 `gameCommands.commands` 非空，两个条件缺一不可；只写 whitelist 而保留开关为 false，模型看不到 `execute_game_command`（只会看到 status/list/request_qq_auth）。改完配置要 `/qqagent reload` 或重启。** 每条命令包含：
 
 - `id`：模型在工具参数中使用的命令 id，必须唯一；
 - `description`：模型看到的说明；
-- `command`：固定命令模板，以字面命令名开头，例如 `list`、`say {message}`、`time query daytime`；
+- `command`：固定命令模板，以字面命令名开头，例如 `list`、`say {message}`、`time query time`；WorldEdit 的 `//` 开头模板保留双斜杠（如 `//set stone`），不会被去前缀逻辑破坏；
 - `arguments`（可选）：模板中 `{name}` 占位符的参数定义，支持 `string`、`integer`、`number`、`boolean`；可设置 `minLength`、`maxLength`、`min`、`max`、`pattern` 与说明。
 
 正常请求下模型只能传 `id` 和 `arguments`，不能传完整命令字符串。字符串参数会拒绝控制字符、双引号和反斜杠，并按长度/正则校验；命令模板的命令根必须是字面量。只有本轮通过已认证 QQ 管理员的 `/sudo` 授权时，模型才可改用 `command` 字段执行白名单外命令（见下节）。工具把命令放到 server thread，通过 Minecraft 服务端控制台权限执行，返回 `success`、`result` 与捕获到的文本 output。**白名单命令以及 `/sudo` 命令都以最高服务端权限运行；不要加入 stop、op、execute、function、whitelist 等危险命令，除非你明确希望 QQ 群可以调用它们。** 目前没有逐命令二次确认或回滚。
@@ -160,16 +182,18 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 ```
 /qqagent status
 /qqagent reload
+/qqagent kb | kb list | kb reload | kb create <id> <名称>
 /qqagent auth <回执号> [owner|admin]   （仅服务端控制台/RCON）
 ```
 
-- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、session 数量、认证管理员/待处理回执数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
-- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json`、两个提示词文件和 `config/qqagent/auth.json`，必要时停掉旧网关、创建新 runtime 并重连。
+- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、知识库摘要（bases/entries/warnings）、session 数量、认证管理员/待处理回执数量、限流/丢弃计数、重载次数、最近网关错误。不会显示 token/secret/appSecret。
+- `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/qqagent.json`、两个提示词文件、`config/qqagent/auth.json` 和知识库，必要时停掉旧网关、创建新 runtime 并重连。
   - 配置文件/提示词/认证文件解析失败时**保留旧 runtime**，不会让 bot 因一次保存错误直接离线；
   - 新配置 `enabled=false` 或凭据为空时会停掉旧 runtime；
   - 重载会清空短期会话、待处理认证回执和限流状态（已认证记录保留），旧 worker 中的任务会被取消，旧 runtime 的回复不会继续发送；
   - 重载结果稍后用 `/qqagent status`、或控制台 `QQAgent started: ...` / 错误日志确认。
   - 网关关闭是异步的；重载线程会短暂等待后建立新连接，通常无需手动干预。
+- `kb` / `kb list`：显示知识库摘要/每个知识库的 id、名称、角色、条目数、简介和最近一次加载的警告（最多 8 条）。`kb reload` 只重载知识库快照，不重连网关、不清会话，适合改完 `config/qqagent/kb` 后立即生效；`kb create <id> <名称>` 写入新的 `base.json` 骨架并提交知识库重载。知识库解析失败只产生警告并跳过坏条目/坏库，不会让 bot 离线；全量 `reload` 仍会因配置/提示词/认证文件解析失败而保留旧 runtime。
 
 ## 构建与运行
 
@@ -180,7 +204,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.4.3.jar`。
+产物：`build/libs/QQAgent-0.5.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -232,15 +256,16 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 验证状态（2026-12-18）
 
-- `gradlew.bat test` 通过（55 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册（bootstrap 后）、命令参数 SerializableArgument 类型和模拟 QQ 网关等。
+- `gradlew.bat test` 通过（69 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试：frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/qqagent kb` 命令树注册与参数序列化。
+- **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（255 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 22 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。
 - v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。
 - **0.4.0/0.4.1 启动失败记录**：
   - 0.4.0：Fabric 命令 API 拒绝自定义 lambda 形式的 `requires` 谓词（`Unsupported predicate ... use vanilla's PermissionProviderCheck or fabric's PermissionPredicates instead`）；0.4.1 改用 `PermissionPredicates.custom` + `PermissionContext.COMMAND_SOURCE_STACK`。
   - 0.4.1：Fabric 命令 API 又拒绝了 Brigadier `StringArgumentType.word()`（`Invalid argument type: string()`）；26.4 的参数类型需要是 `SerializableArgument`，改为原版 `StringArgument.word()` / `StringArgument.getString()`。
   - 0.4.2 增加回归测试：bootstrap 后注册 `/qqagent` 命令树，断言 `CONSOLE_ONLY` 是 `FabricPermissionCommandCheck`，并确认 `code`/`role` 参数可被 `SerializableArgument.castOrThrow` 接受。
   - 这两个失败都发生在服务端启动/命令树校验阶段，纯业务单测不会触发。我此前只确认 jar 可编译、普通单测通过和 localtest jar 已替换，没有真正启动服务端，导致连续漏检。
-- v0.4.3 已放入 `localtest/mods`，尚未启动 0.4.3 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
-- 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
+- v0.5.0 已通过 `gradlew.bat test`（69 个测试）并构建；服务端命令树注册和知识库工具的实际运行尚未在重启后的 26.4 服务端上验证（本地测试服是共享资源，不擅自重启）。v0.4.3 的旧联调状态：控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行仍待验证。
+- 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`（26.4 的 `time query` 子参数已从 `daytime` 改为 `time`，配置示例已更新为 `time query time`）；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
 
 ## 已知限制 / 下一步
 
@@ -252,5 +277,6 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - 网关重连使用 Identify 而非 Resume，短时断线可能漏事件；
 - 其他动作类工具（踢人、白名单增删等）尚未作为独立工具实现；
 - 重载后短期会话和限流器窗口状态清空；累计 `rateLimited`/`queueDropped` 计数保留，供运维观察。
+- 知识库是人工维护的本地文件，模型没有写入/联网抓取工具；内容会随 Minecraft/mod 版本变化，需管理员定期对照 Wiki/README/Modrinth 更新。`requireReadBeforeCommand` 开启时，`mc-commands` 缺少某指令根会让该指令一律无法执行（包括 sudo），这是有意的安全默认；新增 mod/白名单指令时必须同步补 `.md` 条目。自动热重载有 1 秒节流，写文件过程中可能短暂读到半更新内容；生产环境建议改完文件后执行 `/qqagent kb reload` 并看警告。服务器规则条目尚未定稿，未加入默认 `server` 知识库。
 
 参考研究：[服务端mod实现QQ机器人可行性研究](../../docs/服务端mod实现QQ机器人可行性研究.md)。本 mod 使用 MIT 许可证。
