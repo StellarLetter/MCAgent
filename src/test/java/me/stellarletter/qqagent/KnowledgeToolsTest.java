@@ -78,6 +78,10 @@ class KnowledgeToolsTest {
         JsonObject missing = new JsonObject();
         missing.addProperty("kb", "nope");
         assertThrows(IllegalArgumentException.class, () -> tool.invoke(missing, new ToolContext(null, request())));
+        JsonObject missingSearch = new JsonObject();
+        missingSearch.addProperty("kb", "nope");
+        missingSearch.addProperty("query", "红石");
+        assertThrows(IllegalArgumentException.class, () -> tool.invoke(missingSearch, new ToolContext(null, request())));
     }
 
     @Test

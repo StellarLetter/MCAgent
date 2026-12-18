@@ -63,6 +63,9 @@ public final class KnowledgeListTool implements AgentTool {
 
         JsonObject data = new JsonObject();
         if (!query.isEmpty()) {
+            if (!kb.isEmpty() && store.base(kb) == null) {
+                throw new IllegalArgumentException("unknown knowledge base: " + kb + " (" + availableBases() + ")");
+            }
             List<KnowledgeBaseStore.Hit> hits = store.search(kb.isEmpty() ? null : kb, query, limit);
             JsonArray entries = new JsonArray();
             for (KnowledgeBaseStore.Hit hit : hits) {
