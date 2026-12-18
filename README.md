@@ -145,7 +145,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
   - `agent.knowledge.autoReload=true`（默认）：每条 QQ 消息前做一次廉价的文件指纹检查（1 秒节流），改了 `kb/` 下的文件后下一条消息自动生效。
 - **新建知识库**：`/qqagent kb create <id> <名称>` 创建空骨架并提交重载（id 为小写字母/数字/下划线/连字符，1–32 位）；也可以手动建目录写 `base.json`，再放 `.md` 条目。`/qqagent kb`、`/qqagent kb list` 查看摘要/详细列表。
 - 配置：`agent.knowledge.enabled`（默认 true，false 时不注册知识工具、不注入目录、也不做指令前必读校验）、`requireReadBeforeCommand`（默认 true）、`autoReload`（默认 true）、`maxEntryChars`（读取时单条正文上限，默认 6000，范围 500–20000）。单条正文超出时截断并标记 `truncated`。
-- 默认指令条目共 255 条（103 个原版根 + 130 个 WorldEdit 指令组 + 22 个 mod/自研指令；另有 `base.json`）；若指令库缺失或被删，受 `requireReadBeforeCommand` 保护的指令会被拒绝，请恢复条目或补充后再执行。
+- 默认指令条目共 256 条（103 个原版根 + 130 个 WorldEdit 指令组 + 23 个 mod/自研指令；另有 `base.json`）；若指令库缺失或被删，受 `requireReadBeforeCommand` 保护的指令会被拒绝，请恢复条目或补充后再执行。
 
 ### execute_game_command 白名单
 
@@ -257,7 +257,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 ## 验证状态（2026-12-18）
 
 - `gradlew.bat test` 通过（69 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试：frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/qqagent kb` 命令树注册与参数序列化。
-- **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（255 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 22 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。
+- **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（256 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 23 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。
 - v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。
 - **0.4.0/0.4.1 启动失败记录**：
   - 0.4.0：Fabric 命令 API 拒绝自定义 lambda 形式的 `requires` 谓词（`Unsupported predicate ... use vanilla's PermissionProviderCheck or fabric's PermissionPredicates instead`）；0.4.1 改用 `PermissionPredicates.custom` + `PermissionContext.COMMAND_SOURCE_STACK`。

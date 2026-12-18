@@ -103,7 +103,7 @@ Java 语法：
 ```text
 可用知识库：
 - mc-common：我的世界游戏知识常识（12 条）：…（来源 Minecraft Wiki）
-- mc-commands：我的世界游戏指令（255 条，指令库：执行对应指令前必读）：…
+- mc-commands：我的世界游戏指令（256 条，指令库：执行对应指令前必读）：…
 - server：本服务器必要知识（11 条）：…
 ```
 
@@ -126,10 +126,10 @@ Java 语法：
 首次启动且 `config/qqagent/kb` 不存在时，mod 会把 jar 内 `qqagent/kb-defaults/` 的默认内容释放到该目录（已有目录不覆盖、不合并新默认条目）。默认内容也随本仓库源码维护：`src/main/resources/qqagent/kb-defaults/`，`manifest.txt` 列出要释放的文件。
 
 - `mc-common`（12 条）：生存基础、生命/饥饿、战斗装备、经验附魔、红石、酿造、村民、下界/末地、农业、刷怪、选择器/坐标、死亡重生。权威来源为 [Minecraft Wiki](https://minecraft.wiki/w/Minecraft_Wiki)，每条有 `source` 链接。
-- `mc-commands`（255 条指令条目）：
+- `mc-commands`（256 条指令条目）：
   - **103 个原版指令根**（原版 Wiki 当前命令页；与 26.4 反编译命令树对照过可用性，调试/集成服务器专用命令在条目中注明）。每个顶层指令（含 `tp`/`teleport`、`msg`/`tell`/`w`、`tm`/`teammsg`、`xp`/`experience` 等别名）单独一条。
   - **130 个 WorldEdit 指令组**：来自 [WorldEdit 官方 7.4 命令文档](https://worldedit.enginehub.org/en/latest/commands/)，同根的子命令合并在一条，别名（如 `//undo`、`/we`、`//gmask`）写入 `aliases`；本服安装 7.4.7-beta。
-  - **22 个 mod/自研指令**：SMPAuth（auth/invite/login/set）、MultiManhunt（mh/join/leave/compass/mhselftest）、SpecialEnchant（roadtoloop）、QQAgent（qqagent）、TinyMOTD（tinymotd）、WebHost（webhost）、Worlds（worlds）、LuckPerms（lp，含旧别名）、SkinsRestorer（skin/skins/skull/sr）、Simple Voice Chat（voicechat）、BlueMap（bluemap）、AutoModpack（automodpack，别名 amp）。第三方指令来自 README/Modrinth/官方文档；自研 mod 指令来自本仓库各自 README 与源码。
+  - **23 个 mod/自研指令**：SMPAuth（auth/invite/invite-as/login/set）、MultiManhunt（mh/join/leave/compass/mhselftest）、SpecialEnchant（roadtoloop）、QQAgent（qqagent）、TinyMOTD（tinymotd）、WebHost（webhost）、Worlds（worlds）、LuckPerms（lp，含旧别名）、SkinsRestorer（skin/skins/skull/sr）、Simple Voice Chat（voicechat）、BlueMap（bluemap）、AutoModpack（automodpack，别名 amp）。第三方指令来自 README/Modrinth/官方文档；自研 mod 指令来自本仓库各自 README 与源码。
 - `server`（11 条，**由服主在 2026-12-18 逐条审批**）：
   - 已批准：服务器概览、进服与认证、邀请码体系与额度、官网/地图/QQ群、特殊附魔与猩红经验、自定义药水、猎人游戏、多世界与登录世界、客户端需要安装哪些 mod、QQ 群助手权限边界、常见问题。
   - 服务器规则条目因“未定”未加入；`server` 中所有“以群公告为准”的提醒保留。
