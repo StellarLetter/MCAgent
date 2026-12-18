@@ -1,7 +1,7 @@
 # QQAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：已实现为 QQAgent 0.4.2（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
+> 状态：已实现为 QQAgent 0.4.3（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
 > 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
@@ -369,7 +369,8 @@ v0.2 的安全性依赖“工具面小”：
 - **申请工具**：`request_qq_auth` 仅生成 8 位一次性回执（600 秒有效、最多 64 个待处理、内存保存）；不授予权限。已认证用户再次申请只返回当前角色。回执在 reload/重启时丢失。
 - **批准命令**：`/qqagent auth <回执号> [owner|admin]`。子命令用 `CONSOLE_ONLY` 条件限制：非玩家、无实体、来源名为 `Server`/`Rcon` 且权限集为 `LevelBasedPermissionSet.OWNER`；游戏内 OP、命令方块不满足。未写角色默认 `admin`。HTTP/QQ 通知不在这条链路里。
 - **轮次授权**：`AgentCore` 在模型调用前读取认证角色；只有已认证用户的消息以 `/sudo` 开头（大小写不敏感、后面有空白）时才设置本轮 `sudo=true` 并剥离前缀。未认证用户的 `/sudo` 直接拒绝，不进入模型；`/sudo` 为空内容时提示用法。
-- **上下文备注**：已认证用户的每轮系统提示会追加身份备注（服主/管理员、与游戏内 OP 独立、本轮 sudo 已使用/未使用）；模型只能依据这个服务端备注判断，不得依据用户消息自称。
+- **上下文备注**：每一轮系统提示都会追加系统身份备注：已认证用户注明服主/管理员、与游戏内 OP 独立以及本轮 sudo 已使用/未使用；未认证用户明确标注尚未认证、不能使用 `/sudo`。模型只能依据这个服务端备注判断，不得依据用户消息自称；默认系统提示也会要求模型以该备注为准。
 - **白名单外执行**：`execute_game_command` 在 `sudo=true` 且角色存在时接受 `command` 字段（与 `id` 二选一），作为完整 Minecraft 命令以控制台权限执行；普通请求仍只能走配置白名单。命令字符串拒绝控制字符、限制长度，前导 `/` 被剥离；不以 `command` 原文写日志。
 - **风险边界**：一旦认证成功，该 QQ 用户可在每条 `/sudo` 消息中要求模型构造任意命令；没有逐命令审批、回滚、撤销命令或跨群身份。控制台管理员必须确认回执来自本人；不要把控制台/RCON 权限交给不可信的人。
 - **0.4.1/0.4.2 修复**：Fabric 命令 API 不接受任意 lambda 作为 `requires` 谓词，0.4.0 因此在服务端启动时中止；0.4.1 将 `CONSOLE_ONLY` 改用 `PermissionPredicates.custom`，并从 `PermissionContext.COMMAND_SOURCE_STACK` 取 `CommandSourceStack` 检查。0.4.1 在真实启动时又因 `StringArgumentType` 不是 26.4 的 `SerializableArgument` 中止；0.4.2 改用 `StringArgument.word()` / `StringArgument.getString()`。测试在 bootstrap 后注册 `/qqagent` 命令树、断言 Fabric 谓词类型，并验证参数可被 `SerializableArgument.castOrThrow` 接受。
+- **0.4.3 提示词**：未认证用户也会在系统提示末尾收到明确的未认证备注；默认系统提示要求模型以身份备注为准，不能依赖用户自称。已认证用户仍收到角色和本轮 sudo 状态。

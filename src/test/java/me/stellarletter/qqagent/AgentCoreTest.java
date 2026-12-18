@@ -70,6 +70,22 @@ class AgentCoreTest {
     }
 
     @Test
+    void unauthenticatedMessageGetsExplicitNotAuthenticatedPrompt() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null);
+
+        core.handle(MESSAGE);
+
+        assertEquals(1, requests.size());
+        assertTrue(requests.get(0).stream().anyMatch(message -> "system".equals(message.get("role").getAsString())
+                && message.get("content").getAsString().contains("尚未通过服务端控制台认证")));
+    }
+
+    @Test
     void authenticatedSudoStripsPrefixAndAddsServerContextNote() {
         List<List<JsonObject>> requests = new ArrayList<>();
         AgentCore core = core((messages, tools, timeout) -> {

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "me.stellarletter"
-version = "0.4.2"
+version = "0.4.3"
 base {
     archivesName = "QQAgent"
 }

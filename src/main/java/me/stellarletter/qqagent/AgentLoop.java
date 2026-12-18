@@ -32,13 +32,17 @@ public final class AgentLoop {
 
         List<JsonObject> messages = new ArrayList<>();
         String systemPrompt = prompts.systemPrompt();
+        String identityNote;
         if (request.authRole() != null) {
             String sudoNote = request.sudo()
                     ? "本轮 sudo 授权=已使用，允许 execute_game_command 的 command 字段执行白名单外命令。"
                     : "本轮 sudo 授权=未使用，只能执行白名单命令。";
-            systemPrompt = systemPrompt + "\n\n系统身份备注：当前 QQ 发言者已通过服务端控制台认证为"
+            identityNote = "系统身份备注：当前 QQ 发言者已通过服务端控制台认证为"
                     + request.authRole().label() + "（与游戏内账号/OP 独立）；" + sudoNote;
+        } else {
+            identityNote = "系统身份备注：当前 QQ 发言者尚未通过服务端控制台认证；本轮不能使用 /sudo，也不能执行白名单外命令。";
         }
+        systemPrompt = systemPrompt + "\n\n" + identityNote;
         messages.add(message("system", systemPrompt));
         if (config.history.enabled) {
             for (ConversationStore.Message history : conversations.recent(key, System.currentTimeMillis())) {

@@ -31,7 +31,9 @@ class AgentLoopTest {
         assertEquals("你好，我在。", reply);
         assertEquals(1, requests.size());
         assertEquals("system", requests.get(0).get(0).get("role").getAsString());
-        assertEquals("system test", requests.get(0).get(0).get("content").getAsString());
+        String system = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(system.startsWith("system test"));
+        assertTrue(system.contains("尚未通过服务端控制台认证"));
         assertEquals("user", requests.get(0).get(requests.get(0).size() - 1).get("role").getAsString());
         assertTrue(requests.get(0).get(requests.get(0).size() - 1).get("content").getAsString().contains("在线几个人"));
     }

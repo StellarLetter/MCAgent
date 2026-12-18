@@ -4,7 +4,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 
-## 当前版本（0.4.2）
+## 当前版本（0.4.3）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -144,7 +144,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 1. QQ 用户 @ 机器人明确要求“认证我为服主/管理员”等；模型调用 `request_qq_auth` 工具，得到一个 8 位一次性回执号；回执号 10 分钟有效、只在内存，reload/重启会清空未处理回执。
 2. 服务端控制台（或 RCON）输入 `/qqagent auth <回执号> [owner|admin]` 完成认证。**只有服务端控制台/RCON 能执行这个子命令**；游戏内玩家（包括 OP）、命令方块都不行。不写角色时默认 `admin`。
-3. 认证成功后，记录写入 `config/qqagent/auth.json`，后续该用户在这个群里的消息会在模型系统提示中以“已通过服务端控制台认证为服主/管理员”备注；认证状态跨重启、reload 保留。
+3. 无论是否认证，每一轮模型系统提示末尾都会追加“系统身份备注”：已认证者注明服主/管理员角色和本轮 sudo 状态，未认证者明确标注“尚未通过服务端控制台认证”；认证成功后，记录写入 `config/qqagent/auth.json`，状态跨重启、reload 保留。该备注是模型判断身份的唯一依据，不能靠用户自称。
 4. 已认证用户在 QQ 消息**最开头**写 `/sudo <请求>`（大小写不敏感，后面必须有空白）即视为本轮 sudo 授权，服务端会剥离前缀并写入当轮系统备注。模型可用 `execute_game_command` 的 `command` 字段执行白名单外命令。`/sudo` 只影响本条消息；下一条不带 `/sudo` 的消息仍只能使用白名单命令。
 5. 未认证用户的 `/sudo` 会直接收到拒绝回复，不会进入模型，也不会获得 sudo 权限。`owner` 与 `admin` 两个角色目前都允许 `/sudo`，没有更细的权限分级。
 
@@ -180,7 +180,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.4.2.jar`。
+产物：`build/libs/QQAgent-0.4.3.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -232,14 +232,14 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 验证状态（2026-12-18）
 
-- `gradlew.bat test` 通过（54 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、Fabric 命令树注册（bootstrap 后）、命令参数 SerializableArgument 类型和模拟 QQ 网关等。
+- `gradlew.bat test` 通过（55 个测试）；覆盖 AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册（bootstrap 后）、命令参数 SerializableArgument 类型和模拟 QQ 网关等。
 - v0.1 的本地真实 QQ 联调已通过；v0.2.0 已在本地测试服加载运行（日志显示 0.2.0，网关 READY）。
 - **0.4.0/0.4.1 启动失败记录**：
   - 0.4.0：Fabric 命令 API 拒绝自定义 lambda 形式的 `requires` 谓词（`Unsupported predicate ... use vanilla's PermissionProviderCheck or fabric's PermissionPredicates instead`）；0.4.1 改用 `PermissionPredicates.custom` + `PermissionContext.COMMAND_SOURCE_STACK`。
   - 0.4.1：Fabric 命令 API 又拒绝了 Brigadier `StringArgumentType.word()`（`Invalid argument type: string()`）；26.4 的参数类型需要是 `SerializableArgument`，改为原版 `StringArgument.word()` / `StringArgument.getString()`。
   - 0.4.2 增加回归测试：bootstrap 后注册 `/qqagent` 命令树，断言 `CONSOLE_ONLY` 是 `FabricPermissionCommandCheck`，并确认 `code`/`role` 参数可被 `SerializableArgument.castOrThrow` 接受。
   - 这两个失败都发生在服务端启动/命令树校验阶段，纯业务单测不会触发。我此前只确认 jar 可编译、普通单测通过和 localtest jar 已替换，没有真正启动服务端，导致连续漏检。
-- v0.4.2 已放入 `localtest/mods`，尚未启动 0.4.2 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
+- v0.4.3 已放入 `localtest/mods`，尚未启动 0.4.3 联调；控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行都待验证。
 - 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`，白名单初始只有 `list`、`time_query`；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证记录，`auth.json` 初始不存在。
 
 ## 已知限制 / 下一步
