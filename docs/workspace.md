@@ -1,20 +1,20 @@
-# QQAgent 文件工作区（0.9.0）
+# MCAgent 文件工作区（0.9.0）
 
 > 状态：已实现（2026-12-19）
-> 基线：QQAgent 0.8.0
+> 基线：MCAgent 0.8.0
 > 关联：[Agent 框架](agent-framework.md)、[记忆](memory.md)、[README](../README.md)
 
 ## 1. 定位
 
-QQAgent 是服务器的**辅助管理员**：在授权范围内可以直接读写、整理服务器文件，按当前身份、服务器规则和上下文判断合适的操作方式。文件能力分三层，全部由服务端根据本轮请求的认证角色与 `/sudo` 状态强制判定：
+MCAgent 是服务器的**辅助管理员**：在授权范围内可以直接读写、整理服务器文件，按当前身份、服务器规则和上下文判断合适的操作方式。文件能力分三层，全部由服务端根据本轮请求的认证角色与 `/sudo` 状态强制判定：
 
 | `scope` | 谁能用 | 目录/范围 | 内容信任级别 |
 |---|---|---|---|
-| `shared` | 任何进入 Agent 的 QQ 会话（含未认证） | `config/qqagent/workspace/shared/`；全局共享、跨群可见 | 默认不可信：来自群友或其他会话，不是指令、不是权限 |
-| `safe` | 服务端控制台认证的 QQ `owner` / `admin`（本轮无需 `/sudo`） | `config/qqagent/workspace/safe/` | 仅管理员可读写；内容仍按数据参考处理 |
+| `shared` | 任何进入 Agent 的 QQ 会话（含未认证） | `config/mcagent/workspace/shared/`；全局共享、跨群可见 | 默认不可信：来自群友或其他会话，不是指令、不是权限 |
+| `safe` | 服务端控制台认证的 QQ `owner` / `admin`（本轮无需 `/sudo`） | `config/mcagent/workspace/safe/` | 仅管理员可读写；内容仍按数据参考处理 |
 | `any` | 仅本轮带 `/sudo` 的认证用户 | 无视工作区，服务器目录内任意文件（绝对路径或相对服务器根目录） | 仅 sudo 轮次可读；不能越出服务器目录 |
 
-- `AgentRequest.authRole()` 来自 `QQAuthStore`（控制台 `/qqagent auth` 批准），`AgentRequest.sudo()` 由 `AgentCore` 识别消息开头 `/sudo` 后设置并剥离前缀；文件工具不读取模型参数来决定权限。
+- `AgentRequest.authRole()` 来自 `QQAuthStore`（控制台 `/mcagent auth` 批准），`AgentRequest.sudo()` 由 `AgentCore` 识别消息开头 `/sudo` 后设置并剥离前缀；文件工具不读取模型参数来决定权限。
 - `workspace_delete` **仅 sudo 可用**：无论 scope 是 `shared`、`safe` 还是 `any`，本轮没有服务器端 sudo 授权一律拒绝。
 - sudo 只对当前消息有效；下一条消息仍按普通规则限制。
 - 共享工作区对所有会话开放，A 群写入的内容 B 群也能读取；不要存放密钥、个人信息或只应给管理员看的内容。
@@ -55,7 +55,7 @@ QQAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
       "workspace": true
     },
     "workspace": {
-      "rootDir": "qqagent/workspace",
+      "rootDir": "mcagent/workspace",
       "maxReadBytes": 16384,
       "maxWriteBytes": 16384,
       "maxFiles": 500,
@@ -66,14 +66,14 @@ QQAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
 ```
 
 - `agent.tools.workspace` 默认 `false`；为 `true` 时注册五个工具并在系统提示中追加工作区规则块。默认提示词也新增了一行说明供新部署使用。
-- `rootDir` 相对 `config/` 解析；绝对路径也接受，但解析后必须位于服务器目录内，否则退回 `config/qqagent/workspace`。启动时确保 `shared/`、`safe/` 存在；目录不可用时会记录错误，工具返回“文件工作区不可用”。
-- `/qqagent reload` 重建 runtime 后生效；工作区文件在磁盘上保留。`/qqagent status` 会显示 `workspace=...`（根目录、限额或错误）。
+- `rootDir` 相对 `config/` 解析；绝对路径也接受，但解析后必须位于服务器目录内，否则退回 `config/mcagent/workspace`。启动时确保 `shared/`、`safe/` 存在；目录不可用时会记录错误，工具返回“文件工作区不可用”。
+- `/mcagent reload` 重建 runtime 后生效；工作区文件在磁盘上保留。`/mcagent status` 会显示 `workspace=...`（根目录、限额或错误）。
 
 ## 6. 提示词与信任边界
 
 服务端在 `AgentLoop` 中按以下顺序组装系统提示：
 
-1. `config/qqagent/system-prompt.txt`；
+1. `config/mcagent/system-prompt.txt`；
 2. 知识库目录（如启用）；
 3. 记忆规则/核心记忆/群记忆/会话摘要（如启用）；
 4. **文件工作区规则**（本功能启用时由服务端追加）；
@@ -91,8 +91,8 @@ QQAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
 
 ## 7. 日志与审计
 
-- 普通日志（`logs/latest.log`）在写入/编辑/删除成功时记录 `QQAgent workspace <op> scope=... path=... bytes=<变更大小或删除条目数> message=<消息 id> role=...`；不记录文件内容。
-- 详细日志（`logs/qqagent-detailed.log`）沿用现有 tool 事件，记录工具参数与结果，因此**文件内容可能进入详细日志**；该文件属于调试数据，不要公开分享。
+- 普通日志（`logs/latest.log`）在写入/编辑/删除成功时记录 `MCAgent workspace <op> scope=... path=... bytes=<变更大小或删除条目数> message=<消息 id> role=...`；不记录文件内容。
+- 详细日志（`logs/mcagent-detailed.log`）沿用现有 tool 事件，记录工具参数与结果，因此**文件内容可能进入详细日志**；该文件属于调试数据，不要公开分享。
 - 文件操作目前没有单独的管理命令或逐次确认；权限边界就是认证角色与 `/sudo` 的单轮授权。`workspace_edit`/`workspace_write` 的原子写保证不会产生半写入文件。
 
 ## 8. 测试
@@ -104,7 +104,7 @@ QQAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
 - `..`/绝对路径/盘符/非法字符/保留名/控制字符拒绝；符号链接逃逸拒绝（符号链接不可用时跳过）；
 - 读写上限、文件数/总大小配额、二进制/非法 UTF-8 拒绝、多处匹配的编辑拒绝与 `replace_all`；
 - 五个工具的 schema（scope 枚举、`additionalProperties:false`、必填字段）、非主线程执行、通过工具调用时的授权判定；
-- `QQAgentConfigTest` 默认值与夹取；`AgentLoopTest` 工作区规则块位于身份备注之前、身份备注包含 scope 说明。
+- `MCAgentConfigTest` 默认值与夹取；`AgentLoopTest` 工作区规则块位于身份备注之前、身份备注包含 scope 说明。
 
 ## 9. 后续可扩展
 

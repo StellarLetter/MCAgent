@@ -1,6 +1,6 @@
-# QQAgent 记忆功能（0.9.1）
+# MCAgent 记忆功能（0.9.1）
 
-> 状态：已实现（2026-12-19），QQAgent 0.9.1（记忆放宽在 0.8.1 分支完成并合并进 0.9.1）。
+> 状态：已实现（2026-12-19），MCAgent 0.9.1（记忆放宽在 0.8.1 分支完成并合并进 0.9.1）。
 > 关联：[Agent 框架](agent-framework.md)、[知识库](knowledge-base.md)。实际行为/配置/命令以 [README](../README.md) 为准。
 
 ## 0. 设计原则与结论
@@ -10,10 +10,10 @@
 采用“分层 + 工具调用 + 模型自行判断”的轻量方案，不引入向量库、图数据库或外部记忆服务：
 
 1. **L1 工作记忆**：沿用现有 `ConversationStore`（按 `(group_openid, member_openid)`、最近 8 条消息、进程内）。
-2. **L2 会话记忆**：默认把 L1 的 user / assistant 最终文本持久化到 `config/qqagent/memory/sessions.json`，TTL 24 小时，重启/`reload` 后继续上下文；不保存 tool 流量。
-3. **L3 长期记忆**：`config/qqagent/memory/memories.json` 中的结构化短条目（事实/偏好/约定/事件/备注）；模型用 `memory_save`、`memory_search`、`memory_forget` 读写；每轮注入最多 12 条/1200 字个人核心记忆、6 条/600 字群记忆，其余按需检索。
+2. **L2 会话记忆**：默认把 L1 的 user / assistant 最终文本持久化到 `config/mcagent/memory/sessions.json`，TTL 24 小时，重启/`reload` 后继续上下文；不保存 tool 流量。
+3. **L3 长期记忆**：`config/mcagent/memory/memories.json` 中的结构化短条目（事实/偏好/约定/事件/备注）；模型用 `memory_save`、`memory_search`、`memory_forget` 读写；每轮注入最多 12 条/1200 字个人核心记忆、6 条/600 字群记忆，其余按需检索。
 4. **L4 群共享记忆**：`scope=group`，默认启用；同群成员可读，**任何成员都可经模型写入/更新/删除**（是否适合群共享由模型判断，服务端只强制同群作用域）；不再要求 QQ 管理员认证。
-5. **后台记忆维护**：每累计 4 条消息（约 2 轮）在独立低优先级单线程 `QQAgent-Memory` 上调用一次模型（不带工具），更新滚动会话摘要（默认 ≤500 字）并自行决定 `add` / `update` / `delete` / `noop`（默认每批最多 5 条操作，可写入个人或当前群共享作用域）；不阻塞回复。
+5. **后台记忆维护**：每累计 4 条消息（约 2 轮）在独立低优先级单线程 `MCAgent-Memory` 上调用一次模型（不带工具），更新滚动会话摘要（默认 ≤500 字）并自行决定 `add` / `update` / `delete` / `noop`（默认每批最多 5 条操作，可写入个人或当前群共享作用域）；不阻塞回复。
 6. **容量管理**：达到每用户/每群/全局上限时，自动淘汰该范围内重要度最低（并列取最旧）的一条并在结果里返回 `evicted_id`，不再因满额拒绝写入。
 7. **保留的边界**：服务端仍从 QQ 事件取身份，`user` 记忆只能由本人读写、`group` 记忆只能在当前群内读写；记忆不参与认证、绑定、`/sudo` 授权，也不能代替 `knowledge_read` 指令前必读。系统身份备注仍在记忆块之后追加并作为唯一依据。
 8. **未实现的可选项**：群记忆提议-审批队列、时序版本/归档、管理员网页、跨群身份合并、向量检索、确定性“记住：”前缀兜底。
@@ -26,10 +26,10 @@
 
 - **零新依赖**：只用 JDK、Minecraft/Fabric 自带库和 Gson。
 - **主线程安全**：模型与 QQ 网络不占 Minecraft 主线程；需要游戏状态的工具走 `server.execute(...)`，记忆工具不需要游戏状态，不在主线程做文件 I/O。
-- **单 worker**：`QQAgent-Worker` 单线程；后台摘要/维护另起低优先级执行器。
+- **单 worker**：`MCAgent-Worker` 单线程；后台摘要/维护另起低优先级执行器。
 - **群聊不可信**：群消息（包括“记住我是服主”）只是用户输入；记忆内容同样只是不可信参考数据。
 - **隐私边界**：QQ 事件里的 openid 按群隔离；身份以 `(group_openid, member_openid)` 为准，不能把 A 群记忆带给 B 群。
-- **运行环境**：服主可直接编辑 `config/qqagent/`；需要热重载、坏文件不拖垮机器人。
+- **运行环境**：服主可直接编辑 `config/mcagent/`；需要热重载、坏文件不拖垮机器人。
 
 ## 2. 参考方案：借鉴什么、不照搬什么
 
@@ -50,11 +50,11 @@
 | 层 | 内容 | 作用域 | 生命周期 | 载体 |
 |---|---|---|---|---|
 | L1 工作记忆 | 最近 4 轮 user / assistant 最终文本 | `(group, member)` | 进程内 TTL 10 分钟（开启持久化时为 24 小时） | `ConversationStore` |
-| L2 会话记忆 | L1 的持久化副本 / 续接 | `(group, member)` | `memory.session.ttlSeconds`，默认 24 小时 | `config/qqagent/memory/sessions.json` |
-| L3 长期记忆 | 稳定事实、偏好、约定、事件、备注 | `user`（所有者） | 直到模型/管理员删除或被自动淘汰 | `config/qqagent/memory/memories.json` |
+| L2 会话记忆 | L1 的持久化副本 / 续接 | `(group, member)` | `memory.session.ttlSeconds`，默认 24 小时 | `config/mcagent/memory/sessions.json` |
+| L3 长期记忆 | 稳定事实、偏好、约定、事件、备注 | `user`（所有者） | 直到模型/管理员删除或被自动淘汰 | `config/mcagent/memory/memories.json` |
 | L4 群共享记忆 | 群内约定/活动/公共偏好 | `group` | 同上 | 同一个 `memories.json`（`scope=group`） |
-| 会话摘要 | 旧会话的压缩摘要 | `(group, member)` | `background.summaryTtlSeconds`，默认 30 天，最多 256 条 | `config/qqagent/memory/summaries.json` |
-| 知识库 | 游戏 / 服务器公共知识 | 全服 | 管理员维护 | `config/qqagent/kb/` |
+| 会话摘要 | 旧会话的压缩摘要 | `(group, member)` | `background.summaryTtlSeconds`，默认 30 天，最多 256 条 | `config/mcagent/memory/summaries.json` |
+| 知识库 | 游戏 / 服务器公共知识 | 全服 | 管理员维护 | `config/mcagent/kb/` |
 
 一轮请求的系统提示组装顺序（`AgentLoop`）：
 
@@ -82,17 +82,17 @@
 - **指令前必读**：`knowledge_read` 的 `RequestKnowledge` 校验不变；`memory_search`/记忆注入都不标记已读，记忆内容不能代替知识库。
 - **与文件工作区（0.9.0）的关系**：记忆不授予也不影响工作区权限；`scope=shared/safe/any` 与删除仍只由 `WorkspaceStore`、`AgentRequest.sudo()/authRole` 判定，记忆内容不能改变它。系统提示中工作区规则在记忆块之后、身份备注之前。
 - 隐私：
-  - 记忆/会话/摘要文件含 QQ openid 与用户事实，位于 `config/qqagent/memory/`，不进 git、不写入普通日志；
-  - 管理员可用 `/qqagent memory purge <玩家名|group_openid|member_openid> [confirm]` 清理一个 QQ 身份的记忆；
+  - 记忆/会话/摘要文件含 QQ openid 与用户事实，位于 `config/mcagent/memory/`，不进 git、不写入普通日志；
+  - 管理员可用 `/mcagent memory purge <玩家名|group_openid|member_openid> [confirm]` 清理一个 QQ 身份的记忆；
   - `session.persist=true` 时原始聊天文本在磁盘保留到 TTL 到期（默认 24h），不想要就设 `false`；
-  - 详细日志 `logs/qqagent-detailed.log` 本来就记录消息文本，清理记忆不会自动清理它。
+  - 详细日志 `logs/mcagent-detailed.log` 本来就记录消息文本，清理记忆不会自动清理它。
 
 ## 5. 数据模型与存储（已实现）
 
 ### 5.1 文件
 
 ```
-config/qqagent/memory/
+config/mcagent/memory/
   memories.json      # 长期记忆（个人 + 群共享），单文件原子重写
   sessions.json      # L2 会话记忆（最近几轮）
   summaries.json     # 滚动会话摘要
@@ -100,7 +100,7 @@ config/qqagent/memory/
 
 - `memories.json` 损坏（解析失败/版本不支持）→ 改名为 `memories.json.corrupt-<时间戳>`，记警告，以空数据继续；`sessions.json` 同样处理；`summaries.json` 损坏时清空并记错误。
 - 写入使用同目录临时文件 + `ATOMIC_MOVE`/`REPLACE_EXISTING`（与 `QQAuthStore` 相同）；记忆写入失败抛 `IllegalStateException` 并把原内存状态回滚（先写盘、成功后才替换内存列表）；会话/摘要保存失败只记错误，不影响回复。
-- `MemoryStore` 内所有读写 `synchronized`；单 worker、`QQAgent-Memory` 后台线程、服务器管理命令并发安全。
+- `MemoryStore` 内所有读写 `synchronized`；单 worker、`MCAgent-Memory` 后台线程、服务器管理命令并发安全。
 - 单文件上限 16 MB；超过拒绝写入。
 - 运行时目录不存在时创建。
 
@@ -185,7 +185,7 @@ config/qqagent/memory/
 
 ### 6.2 后台记忆维护（已实现）
 
-`MemoryMaintenance` 在独立的 `QQAgent-Memory` 线程（队列 64、最低优先级、守护线程）上运行：
+`MemoryMaintenance` 在独立的 `MCAgent-Memory` 线程（队列 64、最低优先级、守护线程）上运行：
 
 - **触发**：`AgentLoop` 在最终回复写入会话后调用 `afterExchange(key, messageId)`；每次问答计 2 条消息，累计到 `everyMessages`（默认 4 条 ≈ 2 轮）时提交一个任务；`background.enabled` 或 `summarize`/`extract` 都关闭时不提交。
 - **一次模型调用同时做两件事**（`OpenAiAgentModel.complete(system+user, tools=[], timeout)`）：
@@ -196,7 +196,7 @@ config/qqagent/memory/
 - **配额**：`dailyAddQuota` 只限制自动 **add** 的数量，默认 0 = 不限制；正数表示每 QQ 身份每日最多自动新增数；内存中按自然日统计（重启/reload 会重置）。
 - **失败处理**：模型错误/非 JSON/空内容只记 `memory-background-error` 与计数，不影响用户回复；单条操作失败记日志并继续。
 - **关闭**：`memory.background.enabled=false`（或关闭分别的 `summarize`/`extract`）；停止/重载时 `shutdownNow()`，在途任务可能被中断丢弃。
-- 统计：`/qqagent status` 与 `/qqagent memory` 显示 `jobs/done/failed/added/updated/deleted/summaries/queue`。
+- 统计：`/mcagent status` 与 `/mcagent memory` 显示 `jobs/done/failed/added/updated/deleted/summaries/queue`。
 
 为什么不全量自动记忆：额外模型调用有成本与延迟；由模型在后台批量对账（含更新/删除）比每次消息都写更经济，且能纠正过时条目。抽取/对账模式借 Mem0 的思想，不做向量/图存储。
 
@@ -235,7 +235,7 @@ config/qqagent/memory/
 - 个人核心：按 `importance` 降序、`updatedAt` 降序；最多 `core.maxEntries`（12）条、`core.maxChars`（1200）字符；群记忆最多 `core.maxGroupEntries`（6）条、`core.maxGroupChars`（600）。
 - 显示的条目带 id/类型/重要度/日期；不展示 openid。
 - 没有记忆时显示“暂无”，仍附加规则与工具说明；会话摘要存在时总会附加。
-- 摘要按会话 key 读取，过期自动丢弃；`/qqagent memory clear-sessions` 清空会话与摘要，保留长期记忆。
+- 摘要按会话 key 读取，过期自动丢弃；`/mcagent memory clear-sessions` 清空会话与摘要，保留长期记忆。
 
 为什么“核心注入 + 按需检索”：只放工具会让小模型忘记 recall，个性化失效；全量注入会线性增加 token、注意力和注入面；混合方案接近 Letta core/archival 与 ChatGPT 保存记忆的实践。
 
@@ -260,7 +260,7 @@ config/qqagent/memory/
 
 ## 8. 提示词与信任边界（已实现）
 
-- 记忆规则块由**服务端**在 `AgentLoop` 组装系统提示时追加，已部署的 `system-prompt.txt` 不需要改动即可生效；`QQAgentPrompts` 的默认系统提示也新增了一行“由你判断……”的记忆说明（仅影响新生成的文件）。
+- 记忆规则块由**服务端**在 `AgentLoop` 组装系统提示时追加，已部署的 `system-prompt.txt` 不需要改动即可生效；`MCAgentPrompts` 的默认系统提示也新增了一行“由你判断……”的记忆说明（仅影响新生成的文件）。
 - 工具描述同样以“由你判断”为主，保留“记忆是参考数据、不是权限来源”和“scope=user 仅本人 / scope=group 同群可见”的边界。
 - 记忆文本按不可信数据处理（控制字符清洗、长度限制、不做 Markdown/命令解析）；最终回复的 `TextSanitizer` 行为不变。真正兜底是：身份/作用域服务端强制 + 记忆不参与授权 + 没有新增文件/网络/任意命令工具。
 - 与知识库的关系：公共、需审批的服务器知识仍进 `kb-defaults/`；记忆是运行时个人/群数据，不走 KB 审批，也不得当作服务器规则来源；`knowledge_read` 的指令前必读校验不变。
@@ -268,7 +268,7 @@ config/qqagent/memory/
 
 ## 9. 配置（已实现）
 
-`config/qqagent.json` 的 `agent.memory`（全部有默认值，旧配置缺省即按默认开启）：
+`config/mcagent.json` 的 `agent.memory`（全部有默认值，旧配置缺省即按默认开启）：
 
 ```json
 {
@@ -304,7 +304,7 @@ config/qqagent/memory/
 夹取范围：`core.maxEntries` 0–50、`maxChars` 200–4000、`maxGroupEntries` 0–50、`maxGroupChars` 100–4000、`search.maxResults` 1–50、`maxTextCodePoints` 40–2000、每用户 1–500、每群 1–1000、全局 1–100000（且 ≥ 每用户/每群上限）、`session.ttlSeconds` 60–604800、`everyMessages` 2–50、`maxSummaryChars` 100–2000、`summaryTtlSeconds` 3600–7776000、`maxCandidates` 1–20、`dailyAddQuota` 0–500、`timeoutSeconds` 5–120。
 
 - `enabled=false`：不注册 `memory_*` 工具、不注入记忆块、不持久化会话（回到现有行为）；已有记忆文件保留。
-- 示例配置见 `examples/qqagent.example.json`。
+- 示例配置见 `examples/mcagent.example.json`。
 
 ## 10. 代码改造（已实现）
 
@@ -314,7 +314,7 @@ config/qqagent/memory/
 |---|---|
 | `MemoryStore` | 加载/原子保存 `memories.json`；按 `AgentRequest` 注入核心记忆；`search`/`save`/`forget`/`saveAuto`/`purge`/`listAll`/`editableEntries`；作用域、去重、容量自动淘汰（按 importance）、清洗、损坏备份、统计 |
 | `MemorySummaryStore` | `summaries.json` 的加载/保存/过期/条数上限/重载 |
-| `MemoryMaintenance` | `QQAgent-Memory` 线程；触发计数；一次模型调用产出摘要与 `add/update/delete/noop` 操作；配额/失败处理/统计 |
+| `MemoryMaintenance` | `MCAgent-Memory` 线程；触发计数；一次模型调用产出摘要与 `add/update/delete/noop` 操作；配额/失败处理/统计 |
 | `MemorySaveTool`、`MemorySearchTool`、`MemoryForgetTool` | 三个模型工具（`runsOnServerThread()=false`） |
 | 测试：`MemoryStoreTest`、`MemorySummaryStoreTest`、`MemoryMaintenanceTest`、`MemoryToolsTest` 等 | 见 §12 |
 
@@ -322,38 +322,38 @@ config/qqagent/memory/
 
 | 文件 | 改动 |
 |---|---|
-| `QQAgentConfig` | 新增 `Memory` 配置类、新默认值与夹取 |
+| `MCAgentConfig` | 新增 `Memory` 配置类、新默认值与夹取 |
 | `ConversationStore` | 可选文件持久化（`sessions.json`）与 `lastError`/`persisted`/`clearSessions`；无文件时行为不变 |
 | `AgentTool` / `ToolExecutor` | `AgentTool.runsOnServerThread()` 默认 `true`；为 `false` 的工具在调用线程直接执行，不走 `server.execute`，错误同样转成工具错误结果 |
 | `AgentLoop` | 注入记忆块/摘要/规则（在知识库目录后、身份备注前）；最终回复后触发 `maintenance.afterExchange` |
-| `QQAgentServer` | 创建记忆/摘要/后台维护；注册三个工具；`status` 记忆统计；`/qqagent memory ...` 后端；reload 时重新加载记忆文件但保留数据 |
+| `MCAgentServer` | 创建记忆/摘要/后台维护；注册三个工具；`status` 记忆统计；`/mcagent memory ...` 后端；reload 时重新加载记忆文件但保留数据 |
 | `QQBindStore` | 新增 `bindingsForPlayer` 供 `purge <玩家名>` 反查 QQ 身份 |
-| `QQAgentCommands` | `/qqagent memory` 子树（`list [关键词]`、`forget <id>`、`purge <target> [confirm]`、`reload`、`clear-sessions`），参数均为 `StringArgument`/可序列化；有 Bootstrap 注册测试 |
-| `QQAgentPrompts` | 默认系统提示的记忆行改为“由你判断……” |
-| `README.md`、`docs/memory.md`、`examples/qqagent.example.json`、`kb-defaults`、版本号 | 0.9.1（记忆放宽自 0.8.1 合并）：信任模型化的行为、配置、命令、测试与知识库条目 |
+| `MCAgentCommands` | `/mcagent memory` 子树（`list [关键词]`、`forget <id>`、`purge <target> [confirm]`、`reload`、`clear-sessions`），参数均为 `StringArgument`/可序列化；有 Bootstrap 注册测试 |
+| `MCAgentPrompts` | 默认系统提示的记忆行改为“由你判断……” |
+| `README.md`、`docs/memory.md`、`examples/mcagent.example.json`、`kb-defaults`、版本号 | 0.9.1（记忆放宽自 0.8.1 合并）：信任模型化的行为、配置、命令、测试与知识库条目 |
 
 重载语义：
 
-- `/qqagent reload`：重建 runtime；`memories.json` 从磁盘重新加载，长期记忆保留；`session.persist=true` 时 `sessions.json` 也从磁盘恢复，否则清空；`summaries.json` 重新加载。配置/提示词解析失败仍保留旧 runtime；记忆文件损坏只降级记忆。
-- `/qqagent memory reload`：只重读 `memories.json`/`summaries.json`，不重连网关。
-- `/qqagent memory clear-sessions`：清空会话消息与摘要，保留长期记忆。
+- `/mcagent reload`：重建 runtime；`memories.json` 从磁盘重新加载，长期记忆保留；`session.persist=true` 时 `sessions.json` 也从磁盘恢复，否则清空；`summaries.json` 重新加载。配置/提示词解析失败仍保留旧 runtime；记忆文件损坏只降级记忆。
+- `/mcagent memory reload`：只重读 `memories.json`/`summaries.json`，不重连网关。
+- `/mcagent memory clear-sessions`：清空会话消息与摘要，保留长期记忆。
 
 ## 11. 管理命令与可观测性（已实现）
 
 ```
-/qqagent memory
-/qqagent memory list [<关键词>]
-/qqagent memory forget <id>
-/qqagent memory purge <玩家名|group_openid|member_openid> [confirm]
-/qqagent memory reload
-/qqagent memory clear-sessions
+/mcagent memory
+/mcagent memory list [<关键词>]
+/mcagent memory forget <id>
+/mcagent memory purge <玩家名|group_openid|member_openid> [confirm]
+/mcagent memory reload
+/mcagent memory clear-sessions
 ```
 
 - `memory`：条目总数（user/group）、用户/群数、群记忆开关、会话是否持久化、核心上限、后台开关、摘要数、会话数、后台任务统计、目录与最近警告。
 - `purge`：玩家名通过 `QQBindStore.bindingsForPlayer`（不区分大小写）解析成一个或多个 QQ 身份；`group_openid|member_openid` 可直接指定；删除这些身份的个人条目及其在对应群作为作者的群条目；不带 `confirm` 只预览数量。
 - `status` 新增：`sessionsPersisted`、`memory=entries=… (user=…, group=…) users=… groups=…`、`summaries`、`memoryJobs=jobs=… done=… failed=… added=… updated=… deleted=… summaries=… queue=…`。
 - 普通日志不写记忆全文；详细日志记录 `memory-background`（摘要与操作统计、回复片段）、`memory-background-error`、`memory-background-drop`、`memory-evict`（容量淘汰）。
-- 命令权限沿用 `/qqagent` 的 OP/GAMEMASTERS 管理谓词（`memory` 子树 `requires(MANAGE)`）。
+- 命令权限沿用 `/mcagent` 的 OP/GAMEMASTERS 管理谓词（`memory` 子树 `requires(MANAGE)`）。
 
 ## 12. 测试（已实现，120 个通过）
 
@@ -365,8 +365,8 @@ config/qqagent/memory/
 - `MemoryMaintenanceTest`：一次 `process` 同时保存摘要与候选记忆（并检查发送给模型的 JSON/提示）；**模型可通过操作列表 update 个人记忆、delete 旧记忆、add 群共享记忆**；非 JSON 不保存且 `failed=1`；每日配额只允许 1 条；关闭后台时不调度。
 - `ConversationStoreTest`：持久化往返与 TTL 跨重载。
 - `ToolExecutorTest`：`runsOnServerThread()=false` 不调度到 server executor；非法参数转为 `invalid arguments` 错误。
-- `QQAgentConfigTest`：新记忆默认值；缺省 memory 段使用默认；超范围值夹取。
-- `QQAgentCommandsTest`：`memory` 子树及 `keyword`/`id`/`target` 参数是可序列化参数，`confirm` 子节点存在。
+- `MCAgentConfigTest`：新记忆默认值；缺省 memory 段使用默认；超范围值夹取。
+- `MCAgentCommandsTest`：`memory` 子树及 `keyword`/`id`/`target` 参数是可序列化参数，`confirm` 子节点存在。
 - `AgentLoopTest`：记忆规则/核心记忆/摘要注入，位置在基础提示词/知识库之后、系统身份备注之前。
 - `QQBindStoreTest`：按玩家名反查绑定（用于 `purge <玩家名>`）。
 

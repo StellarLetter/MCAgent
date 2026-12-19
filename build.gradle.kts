@@ -6,7 +6,7 @@ plugins {
 group = "me.stellarletter"
 version = "0.9.1"
 base {
-    archivesName = "QQAgent"
+    archivesName = "MCAgent"
 }
 
 fun prop(name: String): String =

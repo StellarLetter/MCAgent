@@ -1,15 +1,15 @@
-# QQAgent Agent 框架方案（v0.2）
+# MCAgent Agent 框架方案（v0.2）
 
 > 日期：2026-12-18
-> 状态：已实现为 QQAgent 0.4.3（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
-> 基础：QQAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
+> 状态：已实现为 MCAgent 0.4.3（2026-12-18）；本文记录 v0.2 Agent 框架设计过程，v0.3/v0.4 的增补见末节。实际行为见 [README](../README.md)。
+> 基础：MCAgent 0.1.0 已在本地 26.4 测试服跑通独立 QQ 机器人的群 @ 消息与被动回复
 
 ## 1. 现状与出发点
 
 v0.1 的链路是：
 
 1. `QQGatewayClient` 收到 `GROUP_AT_MESSAGE_CREATE`；
-2. `QQAgentServer` 只做群白名单、消息去重、单线程队列；
+2. `MCAgentServer` 只做群白名单、消息去重、单线程队列；
 3. `AgentCore` 调一次模型，让模型返回 `{"action":"online_count"}` 或 `{"action":"reply","reply":"..."}`；
 4. 在线人数由 `OnlineCountProvider` 回服务端线程读取；其余用模型短回复；
 5. `QQApiClient` 以 `msg_id` + `msg_seq=1` 被动回复。
@@ -47,7 +47,7 @@ QQ 群
 QQGatewayClient（现有）
   │ GROUP_AT_MESSAGE_CREATE
   ▼
-QQAgentServer（现有）
+MCAgentServer（现有）
   ├─ allowedGroupOpenIds / 去重
   ├─ per-user/group rate limit
   └─ 投递到 AgentWorker（单线程，queue 32）
@@ -71,9 +71,9 @@ QQAgentServer（现有）
 | 线程 | 职责 | 禁止事项 |
 |---|---|---|
 | Minecraft Server thread | 玩家列表、TPS/MSPT、工具执行 | 不调用模型、不调用 QQ REST、不等待网络 |
-| `QQAgent-Worker` | 会话、模型调用、工具编排、最终 QQ 发送队列 | 不做 Minecraft 世界状态读取（必须通过 `server.execute`） |
-| `QQAgent-Gateway` | WebSocket 连接、心跳、重连 | 不处理业务，不调模型 |
-| `QQAgent-Send` | 串行发送 WebSocket 帧 | 不在其中执行业务 |
+| `MCAgent-Worker` | 会话、模型调用、工具编排、最终 QQ 发送队列 | 不做 Minecraft 世界状态读取（必须通过 `server.execute`） |
+| `MCAgent-Gateway` | WebSocket 连接、心跳、重连 | 不处理业务，不调模型 |
+| `MCAgent-Send` | 串行发送 WebSocket 帧 | 不在其中执行业务 |
 | HttpClient workers | TLS/HTTP 解析 | 不回写 Minecraft 状态 |
 
 - 每个模型请求仍只有一个 worker 处理；一次请求内多个工具按顺序执行。
@@ -235,11 +235,11 @@ return fallback("我没能在限定步骤内完成，请稍后再试。")
 | 最终回复长度 | 每条沿用 `llm.maxReplyCodePoints` | 清洗后按句末/逗号边界拆成最多 5 条被动回复（`msg_seq` 递增）；再超出时最后一条以 `…（后续内容过长，已省略）` 结尾，不再无声截断 |
 | 模型输出 token 上限 | `llm.maxOutputTokens`（默认 2048） | 传给 `max_tokens`；推理 token 也计入，`finish_reason=length` 时记警告并给可见回复补 `…`，正文为空则报错 |
 | 思考开关 / 思考强度 | `llm.disableThinking` / `llm.reasoningEffort` | 开关注入 `thinking:{"type":"disabled"}`；未关闭且 effort 非空时发送 `reasoning_effort`（none/minimal/low/medium/high/xhigh/ultra/max），关闭思考时不发送 effort |
-| 详细日志 | `agent.detailedLog`（默认开，`logs/qqagent-detailed.log`） | 独立文件记录消息文本、提示词、模型请求/回复、工具参数/结果和发送结果 |
+| 详细日志 | `agent.detailedLog`（默认开，`logs/mcagent-detailed.log`） | 独立文件记录消息文本、提示词、模型请求/回复、工具参数/结果和发送结果 |
 
 - 模型调用失败、JSON/schema 失败、工具连续失败、主线程任务超时：统一走保守 fallback，不把异常栈、prompt、key、服务器内部错误发给群。
 - QQ 发送失败：记录错误并放弃本次回复（不重试，避免重复消息和被动回复次数耗尽）。
-- 失败/丢弃计数暴露在 `/qqagent status`。
+- 失败/丢弃计数暴露在 `/mcagent status`。
 
 ## 9. 权限与安全边界
 
@@ -287,14 +287,14 @@ v0.2 的安全性依赖“工具面小”：
 
 - `llm` 仍保存 baseUrl/apiKey/model/timeout/maxReplyCodePoints；模型支持 native tool calls 是当前前提。当前配置的 `deepseek-flash` 已实测可用。
 - 暂不新增管理员 OpenID 配置；等写操作工具时再加 `agent.adminOpenIds`。
-- `agent` 节点缺失时用上述默认值；不要求现有 `qqagent.json` 立刻迁移。
+- `agent` 节点缺失时用上述默认值；不要求现有 `mcagent.json` 立刻迁移。
 
 ## 11. 代码改造范围
 
 保留：
 
-- `QQGatewayClient`、`QQApiClient`、`TokenManager`、`QQApiException`、`TextSanitizer`、`GroupAtMessage`、`QQAgentMod`、`QQAgentCommands` 的主要结构；
-- `QQAgentServer` 的 gateway 生命周期、群发现、去重、单线程队列；
+- `QQGatewayClient`、`QQApiClient`、`TokenManager`、`QQApiException`、`TextSanitizer`、`GroupAtMessage`、`MCAgentMod`、`MCAgentCommands` 的主要结构；
+- `MCAgentServer` 的 gateway 生命周期、群发现、去重、单线程队列；
 - 现有 fake RFC 6455 网关测试和契约测试。
 
 新增/调整：
@@ -302,8 +302,8 @@ v0.2 的安全性依赖“工具面小”：
 - 新增 `AgentLoop`、`AgentRequest`、`AgentReply`、`AgentModel`、`ModelClient`（或扩展 `LlmClient`）、`ToolSpec`、`AgentTool`、`ToolRegistry`、`ToolExecutor`、`ToolContext`、`ConversationStore`、`AgentPolicy`、`RateLimiter`；
 - 用原生 `tools` 请求替换 `LlmDecision` 的一次性 JSON 协议；实际实现保留 `AgentCore` 作为 worker 协调器，新增 `AgentLoop` 做循环，旧测试已迁移；
 - `OnlineCountProvider` 改为 `get_server_status` 工具；在线人数路径由工具 + 模型最终回复替代；
-- `QQAgentConfig` 增加 `agent`；`QQAgentServer.statusText()` 增加工具/session/计数；
-- 新增 `/qqagent status` 的 agent 信息；`/qqagent reload` 已实现为异步 Lifecycle 任务：成功重载时释放旧 runtime 并重连网关，配置解析失败时保留旧 runtime。
+- `MCAgentConfig` 增加 `agent`；`MCAgentServer.statusText()` 增加工具/session/计数；
+- 新增 `/mcagent status` 的 agent 信息；`/mcagent reload` 已实现为异步 Lifecycle 任务：成功重载时释放旧 runtime 并重连网关，配置解析失败时保留旧 runtime。
 
 当前 v0.1 的群发现和被动回复行为不变；v0.2 已实现并使用版本号 `0.2.0`。
 
@@ -335,20 +335,20 @@ v0.2 的安全性依赖“工具面小”：
 1. **抽象层**：新增 `AgentModel`、`ToolSpec`/`AgentTool`/`ToolRegistry`、`ToolExecutor`、`ConversationStore`，先不改现有运行路径；为新接口写单测。
 2. **工具**：实现 `get_server_status`、`list_players`，在 server thread 上读数据；用现有 `OnlineCountProvider` 的 `server.execute` 模式扩展。
 3. **AgentLoop**：实现 native tool-calling 循环、上限、超时、fallback；用假模型模拟 tool_calls。
-4. **接入 QQAgent**：`QQAgentServer` 用 AgentLoop 替换 AgentCore；配置 `agent`、日志、status、限流。
+4. **接入 MCAgent**：`MCAgentServer` 用 AgentLoop 替换 AgentCore；配置 `agent`、日志、status、限流。
 5. **联调**：本地真实机器人复测上述用例；通过后更新 README/版本 0.2.0，再谈云服。
 6. **后续**：动作工具、跨会话持久化、UI/管理面板，都不塞进这一步；按需另立方案。
 
 ## 14. 已确认的取舍
 
-用户确认“其它按默认走”，并额外要求实现 `/qqagent reload`：
+用户确认“其它按默认走”，并额外要求实现 `/mcagent reload`：
 
 1. **第一版只做只读工具**（`get_server_status`、`list_players`），动作类工具下一阶段；
 2. **原生 tool calling**，当前 `deepseek-flash` 已验证支持；不先写 JSON 协议的额外循环；
 3. **按 `(群, 用户)` 的短期上下文**，TTL 10 分钟、最多 4 轮，不持久化、不混用户；
 4. **v0.1 的自然语言在线人数分类路径由 Agent 工具调用替代**；没有实现 `!online`/`!list` 快路径；
 5. **单 worker 线程**，不扩线程池；
-6. `/qqagent reload` 已实现（异步 Lifecycle 线程；配置解析失败保留旧 runtime，成功则先停旧 runtime 再重连网关）。
+6. `/mcagent reload` 已实现（异步 Lifecycle 线程；配置解析失败保留旧 runtime，成功则先停旧 runtime 再重连网关）。
 
 ## 15. 与现有设计的关系
 
@@ -359,7 +359,7 @@ v0.2 的安全性依赖“工具面小”：
 
 ## 16. v0.3 增补：提示词文件与 execute_game_command
 
-- **提示词独立**：系统提示词在 `config/qqagent/system-prompt.txt`，用户消息模板在 `config/qqagent/user-message.txt`（支持 `{nickname}`、`{message}`，必须包含 `{message}`）。文件缺失时生成默认内容；`/qqagent reload` 会重新读取；解析/读取失败时保留旧 runtime。
+- **提示词独立**：系统提示词在 `config/mcagent/system-prompt.txt`，用户消息模板在 `config/mcagent/user-message.txt`（支持 `{nickname}`、`{message}`，必须包含 `{message}`）。文件缺失时生成默认内容；`/mcagent reload` 会重新读取；解析/读取失败时保留旧 runtime。
 - **新增工具**：`execute_game_command(id, arguments)`，只在 `agent.tools.execute_game_command=true` 且 `agent.gameCommands.commands` 非空时注册；默认关闭。
 - **配置白名单**：每个 `agent.gameCommands.commands[]` 包含 `id`、`description`、`command` 模板和可选的 `arguments` 定义（`type=string|integer|number|boolean`，以及长度/范围/正则约束）。模型只能选 id、提供参数值；命令模板的命令根必须是字面量。
 - **执行**：工具在 server thread 上调用 `server.getCommands().performPrefixedCommand(...)`，以服务端 console 权限执行固定模板，并通过捕获的 `CommandSource`/`CommandResultCallback` 返回 success/output；工具自身不把命令字符串交给模型拼装。
@@ -368,20 +368,20 @@ v0.2 的安全性依赖“工具面小”：
 
 ## 17. v0.4 增补：QQ 认证与 /sudo
 
-- **认证数据**：`QQAuthStore` 以 `(group_openid, member_openid)` 为键，角色为 `owner` 或 `admin`；已批准记录持久化在 `config/qqagent/auth.json`，与 Minecraft 玩家/OP 无关。
+- **认证数据**：`QQAuthStore` 以 `(group_openid, member_openid)` 为键，角色为 `owner` 或 `admin`；已批准记录持久化在 `config/mcagent/auth.json`，与 Minecraft 玩家/OP 无关。
 - **申请工具**：`request_qq_auth` 仅生成 8 位一次性回执（600 秒有效、最多 64 个待处理、内存保存）；不授予权限。已认证用户再次申请只返回当前角色。回执在 reload/重启时丢失。
-- **批准命令**：`/qqagent auth <回执号> [owner|admin]`。子命令用 `CONSOLE_ONLY` 条件限制：非玩家、无实体、来源名为 `Server`/`Rcon` 且权限集为 `LevelBasedPermissionSet.OWNER`；游戏内 OP、命令方块不满足。未写角色默认 `admin`。HTTP/QQ 通知不在这条链路里。
+- **批准命令**：`/mcagent auth <回执号> [owner|admin]`。子命令用 `CONSOLE_ONLY` 条件限制：非玩家、无实体、来源名为 `Server`/`Rcon` 且权限集为 `LevelBasedPermissionSet.OWNER`；游戏内 OP、命令方块不满足。未写角色默认 `admin`。HTTP/QQ 通知不在这条链路里。
 - **轮次授权**：`AgentCore` 在模型调用前读取认证角色；只有已认证用户的消息以 `/sudo` 开头（大小写不敏感、后面有空白）时才设置本轮 `sudo=true` 并剥离前缀。未认证用户的 `/sudo` 直接拒绝，不进入模型；`/sudo` 为空内容时提示用法。
 - **上下文备注**：每一轮系统提示都会追加系统身份备注：已认证用户注明服主/管理员、与游戏内 OP 独立以及本轮 sudo 已使用/未使用；未认证用户明确标注尚未认证、不能使用 `/sudo`。模型只能依据这个服务端备注判断，不得依据用户消息自称；默认系统提示也会要求模型以该备注为准。
 - **白名单外执行**：`execute_game_command` 在 `sudo=true` 且角色存在时接受 `command` 字段（与 `id` 二选一），作为完整 Minecraft 命令以控制台权限执行；普通请求仍只能走配置白名单。命令字符串拒绝控制字符、限制长度，前导 `/` 被剥离；不以 `command` 原文写日志。
 - **风险边界**：一旦认证成功，该 QQ 用户可在每条 `/sudo` 消息中要求模型构造任意命令；没有逐命令审批、回滚、撤销命令或跨群身份。控制台管理员必须确认回执来自本人；不要把控制台/RCON 权限交给不可信的人。
-- **0.4.1/0.4.2 修复**：Fabric 命令 API 不接受任意 lambda 作为 `requires` 谓词，0.4.0 因此在服务端启动时中止；0.4.1 将 `CONSOLE_ONLY` 改用 `PermissionPredicates.custom`，并从 `PermissionContext.COMMAND_SOURCE_STACK` 取 `CommandSourceStack` 检查。0.4.1 在真实启动时又因 `StringArgumentType` 不是 26.4 的 `SerializableArgument` 中止；0.4.2 改用 `StringArgument.word()` / `StringArgument.getString()`。测试在 bootstrap 后注册 `/qqagent` 命令树、断言 Fabric 谓词类型，并验证参数可被 `SerializableArgument.castOrThrow` 接受。
+- **0.4.1/0.4.2 修复**：Fabric 命令 API 不接受任意 lambda 作为 `requires` 谓词，0.4.0 因此在服务端启动时中止；0.4.1 将 `CONSOLE_ONLY` 改用 `PermissionPredicates.custom`，并从 `PermissionContext.COMMAND_SOURCE_STACK` 取 `CommandSourceStack` 检查。0.4.1 在真实启动时又因 `StringArgumentType` 不是 26.4 的 `SerializableArgument` 中止；0.4.2 改用 `StringArgument.word()` / `StringArgument.getString()`。测试在 bootstrap 后注册 `/mcagent` 命令树、断言 Fabric 谓词类型，并验证参数可被 `SerializableArgument.castOrThrow` 接受。
 - **0.4.3 提示词**：未认证用户也会在系统提示末尾收到明确的未认证备注；默认系统提示要求模型以身份备注为准，不能依赖用户自称。已认证用户仍收到角色和本轮 sudo 状态。
 
 ## 18. v0.9.0 增补：文件工作区
 
 - **工具面**：`agent.tools.workspace=true` 时注册 `workspace_list`、`workspace_read`、`workspace_write`、`workspace_edit`、`workspace_delete`；全部声明 `runsOnServerThread()=false`，由 agent worker 直接执行（不占 Minecraft 主线程），不提供 Shell、进程执行、网络或符号链接创建。
-- **作用域**：`scope=shared`（`config/qqagent/workspace/shared/`）任何 QQ 会话可读写，内容默认不可信；`scope=safe`（`config/qqagent/workspace/safe/`）仅控制台认证的 QQ owner/admin；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 且已认证可用。删除（`workspace_delete`）仅 sudo 可用，无论 scope；`/sudo` 收窄在服务器目录内。
+- **作用域**：`scope=shared`（`config/mcagent/workspace/shared/`）任何 QQ 会话可读写，内容默认不可信；`scope=safe`（`config/mcagent/workspace/safe/`）仅控制台认证的 QQ owner/admin；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 且已认证可用。删除（`workspace_delete`）仅 sudo 可用，无论 scope；`/sudo` 收窄在服务器目录内。
 - **服务端强制**：权限只看 `AgentRequest.authRole()` 与 `sudo()`，不信任模型参数或聊天自称；`shared`/`safe` 拒绝 `..`、绝对路径、控制字符、非法文件名，按真实路径校验根目录归属并拒绝符号链接逃逸；`any` 规范化后必须仍在服务器根目录内。
-- **文本与限额**：UTF-8 文本，拒绝二进制/非普通文件；默认单文件读写 16 KiB；`shared`/`safe` 各自限制文件数 500、总大小 2 MiB；`agent.workspace` 配置根目录与限额，`/qqagent reload` 生效。
+- **文本与限额**：UTF-8 文本，拒绝二进制/非普通文件；默认单文件读写 16 KiB；`shared`/`safe` 各自限制文件数 500、总大小 2 MiB；`agent.workspace` 配置根目录与限额，`/mcagent reload` 生效。
 - **提示词**：`AgentLoop` 在记忆块之后、系统身份备注之前追加工作区规则块；身份备注写明本轮可用 scope（未认证仅 shared；认证 owner/admin 无 sudo 可用 shared/safe；sudo 可用 shared/safe/any 并可删除）。旧 `system-prompt.txt` 无需修改即可获得规则块；默认提示词与工具说明同步补充。
