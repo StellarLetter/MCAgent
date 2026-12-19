@@ -142,6 +142,31 @@ class AgentLoopTest {
         assertTrue(system.indexOf("## 记忆") < system.indexOf("系统身份备注：当前"));
     }
 
+    @Test
+    void workspaceRulesComeBeforeIdentityNoteAndSudoGatesFileScopes(@TempDir Path dir) throws Exception {
+        WorkspaceStore workspace = new WorkspaceStore(dir.resolve("config"), dir, new QQAgentConfig.Workspace());
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentModel model = capturing(requests, finalTurn("好"), finalTurn("好"));
+        QQAgentConfig.Agent policy = policy(4, 4);
+        AgentLoop loop = new AgentLoop(model, registry(), (call, request) -> ToolResult.ok(new JsonObject()),
+                new ConversationStore(policy.history.enabled, policy.history.maxMessages,
+                        policy.history.ttlSeconds, policy.history.maxSessions),
+                policy, PROMPTS, null, null, null, null, workspace);
+
+        loop.run(new AgentRequest("message-1", "group-1", "member-1", "小明", "改文件",
+                QQAuthRole.OWNER, true));
+        String sudoSystem = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(sudoSystem.contains("【文件工作区】"));
+        assertTrue(sudoSystem.indexOf("【文件工作区】") < sudoSystem.indexOf("系统身份备注：当前"));
+        assertTrue(sudoSystem.contains("scope=shared、safe、any"));
+        assertTrue(sudoSystem.contains("workspace_delete"));
+
+        loop.run(new AgentRequest("message-2", "group-1", "member-2", "小红", "看看文件"));
+        String guestSystem = requests.get(1).get(0).get("content").getAsString();
+        assertTrue(guestSystem.contains("文件工具只能使用 scope=shared"));
+        assertTrue(guestSystem.indexOf("【文件工作区】") < guestSystem.indexOf("系统身份备注：当前"));
+    }
+
     private static AgentLoop loop(AgentModel model, ToolInvoker invoker, QQAgentConfig.Agent policy) {
         return new AgentLoop(model, registry(), invoker, new ConversationStore(
                 policy.history.enabled, policy.history.maxMessages, policy.history.ttlSeconds,

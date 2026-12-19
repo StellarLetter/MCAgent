@@ -18,6 +18,7 @@ public final class AgentLoop {
     private final MemoryStore memory;
     private final MemorySummaryStore summaries;
     private final MemoryMaintenance maintenance;
+    private final WorkspaceStore workspace;
 
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
@@ -28,13 +29,22 @@ public final class AgentLoop {
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
                      QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge) {
-        this(model, tools, toolInvoker, conversations, config, prompts, knowledge, null, null, null);
+        this(model, tools, toolInvoker, conversations, config, prompts, knowledge, null, null, null, null);
     }
 
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
                      QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge,
                      MemoryStore memory, MemorySummaryStore summaries, MemoryMaintenance maintenance) {
+        this(model, tools, toolInvoker, conversations, config, prompts, knowledge, memory, summaries,
+                maintenance, null);
+    }
+
+    public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
+                     ConversationStore conversations, QQAgentConfig.Agent config,
+                     QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge,
+                     MemoryStore memory, MemorySummaryStore summaries, MemoryMaintenance maintenance,
+                     WorkspaceStore workspace) {
         this.model = model;
         this.tools = tools;
         this.toolInvoker = toolInvoker;
@@ -45,6 +55,7 @@ public final class AgentLoop {
         this.memory = memory;
         this.summaries = summaries;
         this.maintenance = maintenance;
+        this.workspace = workspace;
     }
 
     public String run(AgentRequest request) throws Exception {
@@ -67,17 +78,26 @@ public final class AgentLoop {
                 systemPrompt = systemPrompt + "\n\n" + memoryBlock;
             }
         }
+        if (workspace != null) {
+            systemPrompt = systemPrompt + "\n\n" + WorkspaceStore.PROMPT_RULES;
+        }
         String bindNote = bindNote(request.bindings());
         String identityNote;
         if (request.authRole() != null) {
-            String sudoNote = request.sudo()
-                    ? "本轮 sudo 授权=已使用，允许 execute_game_command 的 command 字段执行白名单外命令。"
-                    : "本轮 sudo 授权=未使用，只能执行白名单命令。";
+            StringBuilder sudoNote = new StringBuilder(request.sudo()
+                    ? "本轮 sudo 授权=已使用，允许 execute_game_command 的 command 字段执行白名单外命令"
+                    : "本轮 sudo 授权=未使用，只能执行白名单命令");
+            if (workspace != null) {
+                sudoNote.append(request.sudo()
+                        ? "；文件工具可使用 scope=shared、safe、any（any 限服务器目录内），并可用 workspace_delete 删除"
+                        : "；文件工具可使用 scope=shared、safe，不能使用 scope=any，也不能删除文件");
+            }
+            sudoNote.append("。");
             identityNote = "系统身份备注：当前 QQ 发言者已通过服务端控制台认证为"
                     + request.authRole().label() + "（与游戏内账号/OP 独立）；" + sudoNote + bindNote;
         } else {
-            identityNote = "系统身份备注：当前 QQ 发言者尚未通过服务端控制台认证；本轮不能使用 /sudo，也不能执行白名单外命令；"
-                    + bindNote;
+            identityNote = "系统身份备注：当前 QQ 发言者尚未通过服务端控制台认证；本轮不能使用 /sudo，也不能执行白名单外命令"
+                    + (workspace != null ? "；文件工具只能使用 scope=shared" : "") + "；" + bindNote;
         }
         systemPrompt = systemPrompt + "\n\n" + identityNote;
         messages.add(message("system", systemPrompt));
