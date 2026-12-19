@@ -1,4 +1,4 @@
-# AGENT.md — QQAgent 工作区说明
+# AGENTS.md — QQAgent 工作区说明
 
 QQAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群 @ 助手。设计文档见 `docs/`，行为以 `README.md` 为准。
 
@@ -74,7 +74,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 4. 知识库与审批
 
-- 凡改动会影响玩家可见知识的内容（自研 mod 的指令/玩法/权限、服务器地址/端口/官网/QQ群、认证与邀请码规则、世界/对局/活动规则、mod 列表或客户端 mod 要求等），必须同步 `src/main/resources/qqagent/kb-defaults/` 与运行时 `config/qqagent/kb/`。规则见根仓库 `AGENT.md` §7：
+- 凡改动会影响玩家可见知识的内容（自研 mod 的指令/玩法/权限、服务器地址/端口/官网/QQ群、认证与邀请码规则、世界/对局/活动规则、mod 列表或客户端 mod 要求等），必须同步 `src/main/resources/qqagent/kb-defaults/` 与运行时 `config/qqagent/kb/`。规则见根仓库 `AGENTS.md` §7：
   - 指令根在 `mc-commands` 每个根一条，新增或改名指令根必须补条目（否则 `execute_game_command` 会被门禁拒绝）；同步 `examples/qqagent.example.json` 与 README。
   - **任何 `kb-defaults/` 内容的修改都必须先列出草稿并请求用户审批，批准后再写入**；`server` 库逐条审批。运行时 `config/qqagent/kb/` 的改动同样先征得用户同意。
 - 知识库解析失败只产生警告并跳过坏条目/坏库；修改后运行 `gradlew.bat test`（默认知识库测试断言无警告），改完更新 `kb-defaults/manifest.txt`。
