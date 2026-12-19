@@ -16,6 +16,13 @@ public record AgentRequest(String messageId, String groupOpenId, String memberOp
                            String nickname, String content, QQAuthRole authRole, boolean sudo,
                            RequestKnowledge knowledge, List<QQBindStore.Binding> bindings,
                            boolean proactive) {
+    /** Synthetic channel id used for in-game chat rounds (never a real QQ group_openid). */
+    public static final String GAME_GROUP_ID = "mcagent:game-chat";
+
+    public boolean isGame() {
+        return GAME_GROUP_ID.equals(groupOpenId);
+    }
+
     public AgentRequest {
         knowledge = knowledge == null ? new RequestKnowledge() : knowledge;
         bindings = bindings == null ? List.of() : List.copyOf(bindings);

@@ -55,6 +55,35 @@ class ProactiveSendToolTest {
     }
 
     @Test
+    void gameSendToolIsOnlyAvailableInGameProactiveRounds(@TempDir Path dir) {
+        List<String> sent = new ArrayList<>();
+        ProactiveSendTool tool = new ProactiveSendTool(
+                (group, content, messageId, seq) -> sent.add(content),
+                new ProactiveMessageLimiter(30, 20, 1000, dir.resolve("state.json")), 40, () -> true, true);
+        AgentRequest qqProactive = AgentRequest.proactive(
+                new GroupAtMessage("m1", "g1", "u1", "小明", "hi"), "hi", null, List.of());
+        AgentRequest gameProactive = AgentRequest.proactive(
+                new GroupAtMessage("m2", AgentRequest.GAME_GROUP_ID, "u2", "Steve", "hi"), "hi", null, List.of());
+        AgentRequest gameNormal = new AgentRequest("m3", AgentRequest.GAME_GROUP_ID, "u2", "Steve", "hi");
+
+        assertEquals("send_game_message", tool.spec().name());
+        assertFalse(tool.availableFor(qqProactive));
+        assertFalse(tool.availableFor(gameNormal));
+        assertTrue(tool.availableFor(gameProactive));
+        ProactiveSendTool qqTool = new ProactiveSendTool(
+                (group, content, messageId, seq) -> sent.add(content),
+                new ProactiveMessageLimiter(30, 20, 1000, dir.resolve("state-qq.json")), 40);
+        assertTrue(qqTool.availableFor(qqProactive));
+        assertFalse(qqTool.availableFor(gameProactive));
+
+        JsonObject args = new JsonObject();
+        args.addProperty("text", "我在。");
+        JsonObject result = tool.invoke(args, new ToolContext(null, gameProactive));
+        assertTrue(result.get("ok").getAsBoolean());
+        assertEquals(List.of("我在。"), sent);
+    }
+
+    @Test
     void emptyTextIsRejectedBeforeSending(@TempDir Path dir) {
         List<String> sent = new ArrayList<>();
         ProactiveSendTool tool = new ProactiveSendTool((group, content, messageId, seq) -> sent.add(content),

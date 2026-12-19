@@ -58,6 +58,47 @@ class AgentLoopProactiveTest {
     }
 
     @Test
+    void gameProactiveRoundUsesGameRulesAndOnlyTheGameSendTool(@TempDir Path dir) throws Exception {
+        List<String> sent = new ArrayList<>();
+        ProactiveMessageLimiter limiter = new ProactiveMessageLimiter(30, 20, 1000, dir.resolve("state.json"));
+        ProactiveSendTool qqTool = new ProactiveSendTool(
+                (group, content, messageId, seq) -> sent.add(content), limiter, 160);
+        ProactiveSendTool gameTool = new ProactiveSendTool(
+                (group, content, messageId, seq) -> sent.add(content), limiter, 160, () -> true, true);
+        ToolRegistry registry = new ToolRegistry(List.of(qqTool, gameTool));
+        ConversationStore conversations = new ConversationStore(true, 8, 600, 256);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        List<List<ToolSpec>> toolLists = new ArrayList<>();
+        Deque<ModelTurn> turns = new ArrayDeque<>(List.of(
+                toolTurn("c1", "send_game_message", "{\"text\":\"我在。\"}"),
+                finalTurn("内部总结")));
+        AgentModel model = (messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            toolLists.add(List.copyOf(tools));
+            return turns.removeFirst();
+        };
+        AgentLoop loop = new AgentLoop(model, registry,
+                (call, request) -> invoke(registry, call, request),
+                conversations, new MCAgentConfig.Agent(),
+                new MCAgentPrompts.Content("system test", "群友「{nickname}」说：{message}"));
+        AgentRequest request = AgentRequest.proactive(new GroupAtMessage("m1", AgentRequest.GAME_GROUP_ID,
+                "u1", "Steve", "MCAgent 你好"), "MCAgent 你好", null, List.of());
+
+        String finalText = loop.run(request);
+
+        assertEquals("内部总结", finalText);
+        assertEquals(List.of("我在。"), sent);
+        assertTrue(toolLists.get(0).stream().anyMatch(spec -> spec.name().equals("send_game_message")));
+        assertTrue(toolLists.get(0).stream().noneMatch(spec -> spec.name().equals("send_group_message")));
+        String system = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(system.contains("【游戏内聊天】"));
+        assertTrue(system.contains("【主动激活】"));
+        assertTrue(system.contains("send_game_message"));
+        assertTrue(conversations.recent(new ConversationStore.Key(AgentRequest.GAME_GROUP_ID, "u1"),
+                System.currentTimeMillis()).size() == 2);
+    }
+
+    @Test
     void silentProactiveRoundSendsNothingAndLeavesNoHistory(@TempDir Path dir) throws Exception {
         List<String> sent = new ArrayList<>();
         ProactiveSendTool sendTool = new ProactiveSendTool(

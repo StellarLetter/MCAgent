@@ -95,7 +95,12 @@ public final class GroupMessageStore {
     private volatile String lastError = "";
 
     public GroupMessageStore(Path configDir, int maxMessages) {
-        this.directory = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(DIR_NAME);
+        this(configDir, maxMessages, DIR_NAME);
+    }
+
+    /** Same rolling store in another runtime-data directory (e.g. game chat). */
+    public GroupMessageStore(Path configDir, int maxMessages, String directoryName) {
+        this.directory = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(directoryName);
         this.maxMessages = Math.max(1, maxMessages);
         try {
             Files.createDirectories(directory);

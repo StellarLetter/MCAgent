@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
 /**
@@ -157,10 +158,13 @@ public final class MCAgentServer {
                 + " groupMessages=" + newConfig.groupMessages.enabled
                 + " groupMessagesMax=" + newConfig.groupMessages.maxMessages
                 + " activation=" + newConfig.groupMessages.activation.enabled
+                + " gameChat=" + newConfig.gameChat.enabled
+                + " botNames=" + newConfig.botNames
                 + " detailedLog=" + newConfig.agent.detailedLog
                 + " detailedLogFile=" + newConfig.agent.detailedLogFile);
-        if (newConfig.groupMessages.activation.enabled && !newConfig.groupMessages.enabled) {
-            LOGGER.warn("MCAgent groupMessages.activation.enabled=true but groupMessages.enabled=false; "
+        if (newConfig.groupMessages.activation.enabled
+                && !newConfig.groupMessages.enabled && !newConfig.gameChat.enabled) {
+            LOGGER.warn("MCAgent groupMessages.activation.enabled=true but both groupMessages and gameChat are disabled; "
                     + "proactive activation is inactive");
         }
 
@@ -247,6 +251,130 @@ public final class MCAgentServer {
         stopOldRuntime();
         lifecycleExecutor.shutdownNow();
         LOGGER.info("MCAgent stopped");
+    }
+
+    /** Called on the Minecraft chat-message event (server thread); only enqueues. */
+    public static void onGameChat(UUID playerUuid, String playerName, String content) {
+        MCAgentServer instance = INSTANCE;
+        if (instance != null) {
+            instance.handleGameChat(playerUuid, playerName, content);
+        }
+    }
+
+    private void handleGameChat(UUID playerUuid, String playerName, String content) {
+        Runtime rt = runtime;
+        if (rt == null || !rt.active.get() || rt.gameChat == null) {
+            return;
+        }
+        rt.gameChat.offer(playerUuid, playerName, content);
+    }
+
+    /**
+     * Called by the player-only /sudo command. Returns null when the request was
+     * queued, otherwise the user-facing reason it was refused.
+     */
+    public static String requestGameSudo(UUID playerUuid, String playerName, String content) {
+        MCAgentServer instance = INSTANCE;
+        if (instance == null) {
+            return "MCAgent 游戏内聊天未启用或未运行";
+        }
+        Runtime rt = instance.runtime;
+        if (rt == null || !rt.active.get() || rt.gameChat == null) {
+            return "MCAgent 游戏内聊天未启用或未运行";
+        }
+        if (gameRole(rt.bindStore, rt.authStore, playerUuid) == null) {
+            return "只有绑定到已认证服主/管理员 QQ 账号的游戏账号才能使用 /sudo";
+        }
+        if (content == null || content.isBlank()) {
+            return "用法：/sudo <请求内容>";
+        }
+        return rt.gameChat.offerSudo(playerUuid, playerName, content)
+                ? null : "请求过于频繁或队列已满，请稍后再试";
+    }
+
+    private static QQAuthRole gameRole(QQBindStore bindStore, QQAuthStore authStore, UUID playerUuid) {
+        QQBindStore.Binding binding = bindStore.bindingForPlayer(playerUuid);
+        return binding == null ? null : authStore.roleFor(binding.groupOpenId(), binding.memberOpenId());
+    }
+
+    private static QQAuthRole gameRoleForMember(QQBindStore bindStore, QQAuthStore authStore, String memberOpenId) {
+        if (memberOpenId == null || memberOpenId.isBlank()) {
+            return null;
+        }
+        try {
+            return gameRole(bindStore, authStore, UUID.fromString(memberOpenId));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static List<QQBindStore.Binding> gameBindings(QQBindStore bindStore, String memberOpenId) {
+        if (memberOpenId == null || memberOpenId.isBlank()) {
+            return List.of();
+        }
+        try {
+            QQBindStore.Binding binding = bindStore.bindingForPlayer(UUID.fromString(memberOpenId));
+            return binding == null ? List.of() : List.of(binding);
+        } catch (IllegalArgumentException e) {
+            return List.of();
+        }
+    }
+
+    /** Queues one direct in-game round after GameChatService has applied the rate limit. */
+    private boolean onGameDirect(Runtime source, GroupAtMessage message) {
+        if (source != runtime || !source.active.get()) {
+            return false;
+        }
+        try {
+            DetailedLog.event("queue", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " source=game");
+            source.agentExecutor.execute(() -> source.agentCore.handle(message));
+            return true;
+        } catch (RejectedExecutionException e) {
+            queueDropped.incrementAndGet();
+            LOGGER.warn("MCAgent worker queue is full; dropping game chat message {}", message.id());
+            DetailedLog.event("drop", "message=" + message.id() + " source=game reason=worker queue full");
+            return false;
+        }
+    }
+
+    /** Queues one LLM-activated in-game round; rate-limited like a QQ proactive activation. */
+    private boolean onGameActivation(Runtime source, GroupAtMessage message) {
+        if (source != runtime || !source.active.get() || source.gameActivation == null) {
+            return false;
+        }
+        String userKey = message.groupOpenId() + "|" + message.memberOpenId();
+        if (!source.rateLimiter.tryAcquire(userKey, message.groupOpenId(), System.nanoTime())) {
+            rateLimited.incrementAndGet();
+            DetailedLog.event("drop", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " source=game reason=rate limited (proactive)");
+            return false;
+        }
+        try {
+            DetailedLog.event("queue", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " source=game proactive=true");
+            source.agentExecutor.execute(() -> source.agentCore.handleProactive(message));
+            return true;
+        } catch (RejectedExecutionException e) {
+            queueDropped.incrementAndGet();
+            LOGGER.warn("MCAgent worker queue is full; dropping game proactive message {}", message.id());
+            DetailedLog.event("drop", "message=" + message.id() + " source=game reason=worker queue full (proactive)");
+            return false;
+        }
+    }
+
+    /** Schedules an in-game systemic chat line on the server thread. */
+    private void broadcastGameMessage(String text) {
+        try {
+            server.executeIfPossible(() -> {
+                if (server.isRunning()) {
+                    server.getPlayerList().broadcastSystemMessage(
+                            Component.literal("[MCAgent] " + text), false);
+                }
+            });
+        } catch (RuntimeException e) {
+            LOGGER.warn("MCAgent could not queue an in-game reply: {}", e.toString());
+        }
     }
 
     private void onGroupAt(Runtime source, GroupAtMessage message) {
@@ -712,6 +840,27 @@ public final class MCAgentServer {
             } else {
                 text.append(" | groupMessages=off");
             }
+            if (rt.gameMessages != null) {
+                text.append(" | gameChat=on stored=").append(rt.gameMessages.storedMessages())
+                        .append(" groups=").append(rt.gameMessages.storedGroups());
+                if (rt.gameChat != null) {
+                    GameChatService.Stats gs = rt.gameChat.stats();
+                    text.append(" received=").append(gs.received())
+                            .append(" direct=").append(gs.direct())
+                            .append(" full=").append(gs.full())
+                            .append(" rateLimited=").append(gs.rateLimited())
+                            .append(" queueDropped=").append(gs.queueDropped());
+                }
+                if (rt.gameActivation != null) {
+                    GroupActivationService.Stats as = rt.gameActivation.stats();
+                    text.append(" | gameActivation=").append(rt.gameActivation.activationEnabled() ? "on" : "off")
+                            .append(" triggered=").append(as.triggered())
+                            .append(" judgeCalls=").append(as.judgeCalls())
+                            .append(" judgeFailures=").append(as.judgeFailures());
+                }
+            } else {
+                text.append(" | gameChat=off");
+            }
             if (rt.proactiveLimiter != null) {
                 text.append(" | proactive=").append(rt.proactiveLimiter.statusText());
             }
@@ -759,6 +908,9 @@ public final class MCAgentServer {
         final WorkspaceStore workspace;
         final GroupMessageStore groupMessages;
         final GroupActivationService groupActivation;
+        final GroupMessageStore gameMessages;
+        final GroupActivationService gameActivation;
+        final GameChatService gameChat;
         final ProactiveMessageLimiter proactiveLimiter;
         final AtomicBoolean active = new AtomicBoolean(true);
 
@@ -789,8 +941,11 @@ public final class MCAgentServer {
             }
             this.groupMessages = config.groupMessages.enabled
                     ? new GroupMessageStore(configDir, config.groupMessages.maxMessages) : null;
+            this.gameMessages = config.gameChat.enabled
+                    ? new GroupMessageStore(configDir, config.groupMessages.maxMessages, "game-messages") : null;
             boolean activationActive = this.groupMessages != null && config.groupMessages.activation.enabled;
-            this.proactiveLimiter = activationActive
+            boolean gameActivationActive = this.gameMessages != null && config.groupMessages.activation.enabled;
+            this.proactiveLimiter = activationActive || gameActivationActive
                     ? new ProactiveMessageLimiter(config.groupMessages.activation.botPerMinute,
                             config.groupMessages.activation.groupPerMinute,
                             config.groupMessages.activation.groupPerDay,
@@ -799,6 +954,10 @@ public final class MCAgentServer {
             if (this.groupMessages != null) {
                 LOGGER.info("MCAgent group messages: enabled, maxMessages={}, activation={}",
                         config.groupMessages.maxMessages, activationActive);
+            }
+            if (this.gameMessages != null) {
+                LOGGER.info("MCAgent game chat: enabled, maxMessages={}, activation={}, botNames={}",
+                        config.groupMessages.maxMessages, gameActivationActive, config.botNames);
             }
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
@@ -868,9 +1027,18 @@ public final class MCAgentServer {
                     .build();
             TokenManager tokens = new TokenManager(config, qqHttp);
             QQApiClient api = new QQApiClient(config, tokens, qqHttp);
+            ReplySender replySender = (groupOpenId, content, messageId, msgSeq) -> {
+                if (AgentRequest.GAME_GROUP_ID.equals(groupOpenId)) {
+                    broadcastGameMessage(content);
+                } else {
+                    api.sendGroupMessage(groupOpenId, content, messageId, msgSeq);
+                }
+            };
             if (this.proactiveLimiter != null) {
-                toolList.add(new ProactiveSendTool(api::sendGroupMessage, this.proactiveLimiter,
+                toolList.add(new ProactiveSendTool(replySender, this.proactiveLimiter,
                         config.llm.maxReplyCodePoints, active::get));
+                toolList.add(new ProactiveSendTool(replySender, this.proactiveLimiter,
+                        config.llm.maxReplyCodePoints, active::get, true));
             }
             this.tools = new ToolRegistry(toolList);
 
@@ -892,13 +1060,30 @@ public final class MCAgentServer {
                     : null;
             AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts,
                     this.knowledge, this.memory, this.summaries, this.maintenance, this.workspace);
-            this.agentCore = new AgentCore(loop, api::sendGroupMessage,
+            this.agentCore = new AgentCore(loop, replySender,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints,
-                    authStore::roleFor, bindStore::bindingsFor);
+                    (group, member) -> AgentRequest.GAME_GROUP_ID.equals(group)
+                            ? MCAgentServer.gameRoleForMember(this.bindStore, this.authStore, member)
+                            : this.authStore.roleFor(group, member),
+                    (group, member) -> AgentRequest.GAME_GROUP_ID.equals(group)
+                            ? MCAgentServer.gameBindings(this.bindStore, member)
+                            : this.bindStore.bindingsFor(group, member));
             this.groupActivation = this.groupMessages != null
                     ? new GroupActivationService(config.llm, config.groupMessages.activation,
                             this.groupMessages, model, MCAgentServer.this::wasHandledAsAt,
-                            message -> MCAgentServer.this.onActivation(this, message))
+                            message -> MCAgentServer.this.onActivation(this, message),
+                            config.botNames, false)
+                    : null;
+            this.gameActivation = this.gameMessages != null
+                    ? new GroupActivationService(config.llm, config.groupMessages.activation,
+                            this.gameMessages, model, id -> false,
+                            message -> MCAgentServer.this.onGameActivation(this, message),
+                            config.botNames, true)
+                    : null;
+            this.gameChat = this.gameMessages != null && this.gameActivation != null
+                    ? new GameChatService(config.botNames, this.rateLimiter,
+                            message -> MCAgentServer.this.onGameDirect(this, message),
+                            this.gameActivation::offer)
                     : null;
             this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage,
                     this::onGatewayFullMessage, this::onGatewayGroupEvent);
@@ -915,6 +1100,12 @@ public final class MCAgentServer {
             agentCore.close();
             if (groupActivation != null) {
                 groupActivation.close();
+            }
+            if (gameChat != null) {
+                gameChat.close();
+            }
+            if (gameActivation != null) {
+                gameActivation.close();
             }
             gateway.stop();
             if (maintenance != null) {

@@ -118,6 +118,11 @@ public final class QQBindStore {
         return List.copyOf(result);
     }
 
+    /** The QQ identity bound to one Minecraft account, or null when unbound. */
+    public synchronized Binding bindingForPlayer(UUID playerUuid) {
+        return playerUuid == null ? null : bindings.get(playerUuid);
+    }
+
     /** QQ identities bound to a Minecraft player name (case-insensitive, like Minecraft names). */
     public synchronized List<Binding> bindingsForPlayer(String playerName) {
         String name = TextSanitizer.cleanInput(playerName, 40);

@@ -149,7 +149,8 @@ class MCAgentConfigTest {
         assertFalse(defaults.groupMessages.enabled);
         assertEquals(500, defaults.groupMessages.maxMessages);
         assertFalse(defaults.groupMessages.activation.enabled);
-        assertEquals(java.util.List.of("MCAgent"), defaults.groupMessages.activation.names);
+        assertTrue(defaults.gameChat.enabled);
+        assertEquals(java.util.List.of("MCAgent"), defaults.botNames);
         assertEquals(10, defaults.groupMessages.activation.batchSeconds);
         assertEquals(30, defaults.groupMessages.activation.cooldownSeconds);
         assertEquals(30, defaults.groupMessages.activation.botPerMinute);
@@ -158,6 +159,7 @@ class MCAgentConfigTest {
 
         Files.writeString(dir.resolve(MCAgentConfig.FILE_NAME), """
                 {
+                  "botNames": [" MCAgent ", "MCAgent", "", "小助手"],
                   "groupMessages": {
                     "maxMessages": 5,
                     "activation": {
@@ -165,8 +167,7 @@ class MCAgentConfigTest {
                       "cooldownSeconds": 9999,
                       "botPerMinute": 999,
                       "groupPerMinute": 0,
-                      "groupPerDay": 99999,
-                      "names": [" MCAgent ", "MCAgent", "", "小助手"]
+                      "groupPerDay": 99999
                     }
                   }
                 }
@@ -179,6 +180,6 @@ class MCAgentConfigTest {
         assertEquals(60, config.groupMessages.activation.botPerMinute);
         assertEquals(1, config.groupMessages.activation.groupPerMinute);
         assertEquals(1000, config.groupMessages.activation.groupPerDay);
-        assertEquals(java.util.List.of("MCAgent", "小助手"), config.groupMessages.activation.names);
+        assertEquals(java.util.List.of("MCAgent", "小助手"), config.botNames);
     }
 }

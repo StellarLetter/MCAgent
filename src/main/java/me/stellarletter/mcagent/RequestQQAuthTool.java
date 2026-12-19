@@ -28,6 +28,11 @@ public final class RequestQQAuthTool implements AgentTool {
     }
 
     @Override
+    public boolean availableFor(AgentRequest request) {
+        return request != null && !request.isGame();
+    }
+
+    @Override
     public JsonObject invoke(JsonObject args, ToolContext context) {
         AgentRequest request = context.request();
         QQAuthStore.ReceiptRequest result = authStore.request(

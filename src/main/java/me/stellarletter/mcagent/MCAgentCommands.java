@@ -19,9 +19,11 @@ import net.minecraft.server.permissions.PermissionProviderCheck;
 import net.minecraft.server.permissions.Permissions;
 
 /**
- * {@code /mcagent} command tree. Management subcommands require GAMEMASTERS
- * (OP level 2+), {@code auth} is console/RCON-only, and {@code bind} must be
- * run by the in-game player who wants to bind their account (no OP needed).
+ * {@code /mcagent} command tree and the player-only {@code /sudo} gateway
+ * command. Management subcommands require GAMEMASTERS (OP level 2+), {@code auth}
+ * is console/RCON-only, {@code bind} must be run by the in-game player who wants
+ * to bind their account (no OP needed), and {@code /sudo} authorization is
+ * checked by the server (the account must be bound to an authenticated owner/admin).
  */
 public final class MCAgentCommands {
     private static final PermissionCheck MANAGE_CHECK =
@@ -71,6 +73,7 @@ public final class MCAgentCommands {
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        registerSudo(dispatcher);
         dispatcher.register(Commands.literal("mcagent")
                 .then(Commands.literal("status")
                         .requires(MANAGE)
@@ -119,6 +122,43 @@ public final class MCAgentCommands {
                         .then(Commands.argument("code", StringArgument.word())
                                 .executes(MCAgentCommands::bind)))
                 .executes(MCAgentCommands::usage));
+    }
+
+    private static void registerSudo(CommandDispatcher<CommandSourceStack> dispatcher) {
+        dispatcher.register(Commands.literal("sudo")
+                .requires(PLAYER_ONLY)
+                .executes(MCAgentCommands::sudoUsage)
+                .then(Commands.argument("request", StringArgument.greedyString())
+                        .executes(MCAgentCommands::sudoRequest)));
+    }
+
+    private static int sudoUsage(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("[MCAgent] /sudo 只能由游戏内玩家执行"));
+            return 0;
+        }
+        String reason = MCAgentServer.requestGameSudo(player.getUUID(), player.getName().getString(), "");
+        source.sendFailure(Component.literal("[MCAgent] "
+                + (reason == null ? "用法：/sudo <请求内容>" : reason)));
+        return 0;
+    }
+
+    private static int sudoRequest(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("[MCAgent] /sudo 只能由游戏内玩家执行"));
+            return 0;
+        }
+        String request = StringArgument.getString(context, "request");
+        String reason = MCAgentServer.requestGameSudo(player.getUUID(), player.getName().getString(), request);
+        if (reason != null) {
+            source.sendFailure(Component.literal("[MCAgent] " + reason));
+            return 0;
+        }
+        return 1;
     }
 
     private static int usage(CommandContext<CommandSourceStack> context) {

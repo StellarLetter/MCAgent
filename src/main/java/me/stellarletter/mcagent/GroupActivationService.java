@@ -24,10 +24,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * Receives full-group messages on its own single thread, stores them, and
- * (when configured) periodically asks the model which new messages mention the
- * bot. Each hit becomes one proactive agent round via the server-side
- * activator (which enforces group allowlist, rate limits and the worker queue).
+ * Receives full-channel messages (QQ full-group messages or, with the game
+ * flag, in-game chat) on its own single thread, stores them, and (when
+ * configured) periodically asks the model which new messages mention the bot.
+ * Each hit becomes one proactive agent round via the server-side activator
+ * (which enforces allowlist/rate limits and the worker queue).
  *
  * <p>The judge runs without tools and only returns message ids; LLM or parse
  * failures never trigger a round. {@code accept}/{@code flush} are
@@ -48,6 +49,8 @@ public final class GroupActivationService {
     private final AgentModel model;
     private final Predicate<String> handledAsAt;
     private final Predicate<GroupAtMessage> activator;
+    private final List<String> botNames;
+    private final boolean game;
     private final boolean activationEnabled;
     private final ScheduledExecutorService executor;
     private final Map<String, List<GroupAtMessage>> pending = new HashMap<>();
@@ -63,16 +66,20 @@ public final class GroupActivationService {
     public GroupActivationService(MCAgentConfig.Llm llm, MCAgentConfig.GroupMessages.Activation config,
                                   GroupMessageStore store, AgentModel model,
                                   Predicate<String> handledAsAt,
-                                  Predicate<GroupAtMessage> activator) {
+                                  Predicate<GroupAtMessage> activator,
+                                  List<String> botNames, boolean game) {
         this.llm = llm;
         this.config = config;
         this.store = store;
         this.model = model;
         this.handledAsAt = handledAsAt == null ? id -> false : handledAsAt;
         this.activator = activator == null ? message -> false : activator;
+        this.botNames = botNames == null || botNames.isEmpty()
+                ? List.of("MCAgent") : List.copyOf(botNames);
+        this.game = game;
         this.activationEnabled = config != null && config.enabled;
         this.executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "MCAgent-GroupMessages");
+            Thread thread = new Thread(runnable, game ? "MCAgent-GameMessages" : "MCAgent-GroupMessages");
             thread.setDaemon(true);
             thread.setPriority(Thread.MIN_PRIORITY);
             return thread;
@@ -240,18 +247,32 @@ public final class GroupActivationService {
             }
         }
 
-        String names = String.join("、", config.names);
-        String rules = "你是 QQ 群聊的注意力判断器，只做分类，不回答问题。\n"
-                + "这台 QQ 机器人在群里的称呼：" + names + "。\n"
-                + "下面是一批群消息：new=true 是本次要判断的新消息，new=false 只是上下文。"
-                + "请找出 new=true 的消息里，哪些是在点名、称呼或明确对这台机器人说话"
-                + "（叫它的称呼/别名，或用“机器人/助手”等明确指代它并希望它回应）。\n"
-                + "注意：\n"
-                + "1. 形如 <@...> 的标签是 @ 其他群成员；@ 机器人由平台单独作为 GROUP_AT_MESSAGE_CREATE 事件处理，"
-                + "这里不会出现，不要把标签当作机器人。\n"
-                + "2. 只是讨论机器人相关话题、没有对它说话，或者群友之间提到它的名字但明显不是在叫它，不算。\n"
-                + "3. 拿不准就不算。\n"
-                + "只输出 JSON：{\"ids\":[\"消息id\"]}；没有就输出 {\"ids\":[]}。不要输出其他内容。";
+        String names = String.join("、", botNames);
+        String rules;
+        if (game) {
+            rules = "你是 Minecraft 游戏内聊天的注意力判断器，只做分类，不回答问题。\n"
+                    + "这台机器人在游戏里的称呼：" + names + "。\n"
+                    + "下面是一批游戏内聊天消息：new=true 是本次要判断的新消息，new=false 只是上下文。"
+                    + "请找出 new=true 的消息里，哪些是在点名、称呼或明确对这台机器人说话"
+                    + "（叫它的称呼/别名，或用“机器人/助手”等明确指代它并希望它回应）。\n"
+                    + "注意：\n"
+                    + "1. 直接以 @ 加机器人称呼开头的消息已由系统单独处理，不会出现在这里；不要把普通玩家名当作机器人。\n"
+                    + "2. 只是讨论机器人相关话题、没有对它说话，或者玩家之间提到它的名字但明显不是在叫它，不算。\n"
+                    + "3. 拿不准就不算。\n"
+                    + "只输出 JSON：{\"ids\":[\"消息id\"]}；没有就输出 {\"ids\":[]}。不要输出其他内容。";
+        } else {
+            rules = "你是 QQ 群聊的注意力判断器，只做分类，不回答问题。\n"
+                    + "这台 QQ 机器人在群里的称呼：" + names + "。\n"
+                    + "下面是一批群消息：new=true 是本次要判断的新消息，new=false 只是上下文。"
+                    + "请找出 new=true 的消息里，哪些是在点名、称呼或明确对这台机器人说话"
+                    + "（叫它的称呼/别名，或用“机器人/助手”等明确指代它并希望它回应）。\n"
+                    + "注意：\n"
+                    + "1. 形如 <@...> 的标签是 @ 其他群成员；@ 机器人由平台单独作为 GROUP_AT_MESSAGE_CREATE 事件处理，"
+                    + "这里不会出现，不要把标签当作机器人。\n"
+                    + "2. 只是讨论机器人相关话题、没有对它说话，或者群友之间提到它的名字但明显不是在叫它，不算。\n"
+                    + "3. 拿不准就不算。\n"
+                    + "只输出 JSON：{\"ids\":[\"消息id\"]}；没有就输出 {\"ids\":[]}。不要输出其他内容。";
+        }
         JsonObject system = new JsonObject();
         system.addProperty("role", "system");
         system.addProperty("content", rules);

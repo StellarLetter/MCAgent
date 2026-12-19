@@ -131,6 +131,31 @@ class GroupActivationServiceTest {
     }
 
     @Test
+    void gameChannelJudgePromptDescribesGameChat(@TempDir Path dir) {
+        GroupMessageStore store = new GroupMessageStore(dir, 10, "game-messages");
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentModel judge = (messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("{\"ids\":[]}");
+        };
+        MCAgentConfig.Llm llm = new MCAgentConfig.Llm();
+        llm.timeoutSeconds = 5;
+        GroupActivationService service = new GroupActivationService(llm, activation(0), store, judge,
+                id -> false, message -> true, List.of("小助手"), true);
+        try {
+            service.accept(msg("m1", AgentRequest.GAME_GROUP_ID, "今天天气不错"));
+            service.flush();
+
+            String system = requests.get(0).get(0).get("content").getAsString();
+            assertTrue(system.contains("Minecraft 游戏内聊天"));
+            assertTrue(system.contains("小助手"));
+            assertTrue(system.contains("@"));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
     void parsesLenientJudgeOutput() {
         assertEquals(Set.of("a", "b"), GroupActivationService.parseIds("{\"ids\":[\"a\",\"b\"]}"));
         assertEquals(Set.of("a"), GroupActivationService.parseIds("```json\n{\"ids\":[\"a\"]}\n```"));
@@ -149,7 +174,7 @@ class GroupActivationServiceTest {
         return new GroupActivationService(llm, activation, store, judge, handledAsAt, message -> {
             activated.add(message);
             return true;
-        });
+        }, List.of("MCAgent"), false);
     }
 
     private static MCAgentConfig.GroupMessages.Activation activation(int cooldownSeconds) {
