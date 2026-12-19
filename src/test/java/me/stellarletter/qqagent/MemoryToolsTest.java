@@ -54,15 +54,13 @@ class MemoryToolsTest {
     }
 
     @Test
-    void groupScopeRequiresAdminAndMemoryToolsRunOffTheServerThread() {
+    void groupScopeIsAllowedForAnyMemberAndMemoryToolsRunOffTheServerThread() {
         MemoryStore store = new MemoryStore(dir, new QQAgentConfig.Memory());
         MemorySaveTool save = new MemorySaveTool(store);
         JsonObject args = new JsonObject();
         args.addProperty("text", "每周六活动");
         args.addProperty("scope", "group");
-        assertThrows(IllegalArgumentException.class,
-                () -> save.invoke(args, new ToolContext(null, request("member-1"))));
-        JsonObject saved = save.invoke(args, new ToolContext(null, adminRequest()));
+        JsonObject saved = save.invoke(args, new ToolContext(null, request("member-1")));
         assertEquals("group", saved.get("scope").getAsString());
 
         assertFalse(save.runsOnServerThread());

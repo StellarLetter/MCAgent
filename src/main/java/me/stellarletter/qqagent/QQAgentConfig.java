@@ -100,8 +100,9 @@ public final class QQAgentConfig {
     /**
      * Long-term / session memory under {@code config/qqagent/memory}. User-scope
      * memories are written by the model through memory_* tools; group-scope
-     * memories are readable by the group but writable only by authenticated
-     * owner/admin QQ users. Memory contents are reference data, never authority.
+     * memories are shared with the current group and the model decides what is
+     * suitable for group sharing (server enforces only the group scope).
+     * Memory contents are reference data, never authority.
      */
     public static final class Memory {
         public boolean enabled = true;
@@ -113,21 +114,21 @@ public final class QQAgentConfig {
         public Background background = new Background();
 
         public static final class Core {
-            public int maxEntries = 8;
-            public int maxChars = 800;
-            public int maxGroupEntries = 4;
-            public int maxGroupChars = 400;
+            public int maxEntries = 12;
+            public int maxChars = 1200;
+            public int maxGroupEntries = 6;
+            public int maxGroupChars = 600;
         }
 
         public static final class Search {
-            public int maxResults = 8;
+            public int maxResults = 12;
         }
 
         public static final class Limits {
-            public int maxTextCodePoints = 200;
-            public int maxEntriesPerUser = 20;
-            public int maxEntriesPerGroup = 30;
-            public int maxTotalEntries = 2000;
+            public int maxTextCodePoints = 500;
+            public int maxEntriesPerUser = 50;
+            public int maxEntriesPerGroup = 100;
+            public int maxTotalEntries = 10000;
         }
 
         /** Persist recent conversation history (L2) across restarts/reloads. */
@@ -136,7 +137,7 @@ public final class QQAgentConfig {
             public int ttlSeconds = 86400;
         }
 
-        /** Group-shared memory. Reads are open to the group; writes need owner/admin auth. */
+        /** Group-shared memory. Reads/writes stay within the current group; the model judges suitability. */
         public static final class Group {
             public boolean enabled = true;
         }
@@ -151,10 +152,11 @@ public final class QQAgentConfig {
             public int everyMessages = 4;
             public boolean summarize = true;
             public boolean extract = true;
-            public int maxSummaryChars = 300;
+            public int maxSummaryChars = 500;
             public int summaryTtlSeconds = 2592000;
-            public int maxCandidates = 3;
-            public int dailyAddQuota = 5;
+            public int maxCandidates = 5;
+            /** 0 = unlimited (trust the model's judgment); a positive value caps automatic additions per identity per day. */
+            public int dailyAddQuota = 0;
             public int timeoutSeconds = 20;
         }
     }
@@ -339,24 +341,24 @@ public final class QQAgentConfig {
         if (memory.background == null) {
             memory.background = new Memory.Background();
         }
-        memory.core.maxEntries = clamp(memory.core.maxEntries, 0, 20);
-        memory.core.maxChars = clamp(memory.core.maxChars, 200, 2000);
-        memory.core.maxGroupEntries = clamp(memory.core.maxGroupEntries, 0, 20);
-        memory.core.maxGroupChars = clamp(memory.core.maxGroupChars, 100, 2000);
-        memory.search.maxResults = clamp(memory.search.maxResults, 1, 20);
-        memory.limits.maxTextCodePoints = clamp(memory.limits.maxTextCodePoints, 40, 500);
-        memory.limits.maxEntriesPerUser = clamp(memory.limits.maxEntriesPerUser, 1, 100);
-        memory.limits.maxEntriesPerGroup = clamp(memory.limits.maxEntriesPerGroup, 1, 200);
+        memory.core.maxEntries = clamp(memory.core.maxEntries, 0, 50);
+        memory.core.maxChars = clamp(memory.core.maxChars, 200, 4000);
+        memory.core.maxGroupEntries = clamp(memory.core.maxGroupEntries, 0, 50);
+        memory.core.maxGroupChars = clamp(memory.core.maxGroupChars, 100, 4000);
+        memory.search.maxResults = clamp(memory.search.maxResults, 1, 50);
+        memory.limits.maxTextCodePoints = clamp(memory.limits.maxTextCodePoints, 40, 2000);
+        memory.limits.maxEntriesPerUser = clamp(memory.limits.maxEntriesPerUser, 1, 500);
+        memory.limits.maxEntriesPerGroup = clamp(memory.limits.maxEntriesPerGroup, 1, 1000);
         memory.limits.maxTotalEntries = Math.max(
                 Math.max(memory.limits.maxEntriesPerUser, memory.limits.maxEntriesPerGroup),
-                clamp(memory.limits.maxTotalEntries, 1, 10000));
+                clamp(memory.limits.maxTotalEntries, 1, 100000));
         memory.session.ttlSeconds = clamp(memory.session.ttlSeconds, 60, 604800);
-        memory.background.everyMessages = clamp(memory.background.everyMessages, 2, 20);
-        memory.background.maxSummaryChars = clamp(memory.background.maxSummaryChars, 100, 1000);
+        memory.background.everyMessages = clamp(memory.background.everyMessages, 2, 50);
+        memory.background.maxSummaryChars = clamp(memory.background.maxSummaryChars, 100, 2000);
         memory.background.summaryTtlSeconds = clamp(memory.background.summaryTtlSeconds, 3600, 7776000);
-        memory.background.maxCandidates = clamp(memory.background.maxCandidates, 1, 5);
-        memory.background.dailyAddQuota = clamp(memory.background.dailyAddQuota, 0, 20);
-        memory.background.timeoutSeconds = clamp(memory.background.timeoutSeconds, 5, 60);
+        memory.background.maxCandidates = clamp(memory.background.maxCandidates, 1, 20);
+        memory.background.dailyAddQuota = clamp(memory.background.dailyAddQuota, 0, 500);
+        memory.background.timeoutSeconds = clamp(memory.background.timeoutSeconds, 5, 120);
     }
 
     private static void applyWorkspaceDefaults(Workspace workspace) {

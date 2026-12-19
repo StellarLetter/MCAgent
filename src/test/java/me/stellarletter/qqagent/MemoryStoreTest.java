@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -49,14 +50,12 @@ class MemoryStoreTest {
     }
 
     @Test
-    void groupMemoryRequiresAdminAndIsVisibleToTheWholeGroup() {
+    void anyMemberCanWriteGroupMemoryAndTheWholeGroupCanReadIt() {
         MemoryStore store = new MemoryStore(dir, memoryConfig());
-        assertThrows(IllegalArgumentException.class, () -> store.save(userRequest("member-1"),
-                "每周六活动", MemoryStore.Kind.PLAN, 3, MemoryStore.Scope.GROUP, null));
-
-        MemoryStore.SaveResult saved = store.save(adminRequest(), "每周六晚八点活动",
+        MemoryStore.SaveResult saved = store.save(userRequest("member-1"), "每周六晚八点活动",
                 MemoryStore.Kind.PLAN, 4, MemoryStore.Scope.GROUP, null);
         assertEquals("created", saved.action());
+        assertEquals("group", saved.scope().id());
         assertEquals(1, store.search(userRequest("member-2"), "活动", null, 8).total());
         assertEquals(0, store.search(new AgentRequest("msg-3", "group-2", "member-2", "nick", "hi"),
                 "活动", null, 8).total());
@@ -66,18 +65,33 @@ class MemoryStoreTest {
         MemoryStore reopened = new MemoryStore(dir, disabled);
         assertEquals(0, reopened.search(userRequest("member-2"), "活动", null, 8).total());
         assertFalse(reopened.renderPromptBlock(userRequest("member-2"), null).contains("本群共享记忆"));
+
+        // Model judgment, not admin auth: another member of the same group can update/delete it.
+        MemoryStore.SaveResult updated = store.save(userRequest("member-2"), "每周日晚上活动",
+                MemoryStore.Kind.PLAN, 4, null, saved.id());
+        assertEquals("updated", updated.action());
+        assertTrue(store.forget(userRequest("member-2"), saved.id()));
     }
 
     @Test
-    void limitsRejectNewEntriesInsteadOfEvictingOldOnes() {
+    void capacityEvictsLeastImportantEntryInsteadOfRefusingWrites() {
         QQAgentConfig.Memory config = memoryConfig();
-        config.limits.maxEntriesPerUser = 1;
+        config.limits.maxEntriesPerUser = 2;
         MemoryStore store = new MemoryStore(dir, config);
-        store.save(userRequest("member-1"), "第一条", MemoryStore.Kind.FACT, 3, null, null);
-        assertThrows(IllegalArgumentException.class, () -> store.save(userRequest("member-1"),
-                "第二条", MemoryStore.Kind.FACT, 3, null, null));
-        assertEquals(1, store.size());
-        assertEquals("第一条", store.entriesForUser("group-1", "member-1").get(0).text());
+        MemoryStore.SaveResult low = store.save(userRequest("member-1"), "不重要",
+                MemoryStore.Kind.NOTE, 1, null, null);
+        store.save(userRequest("member-1"), "重要", MemoryStore.Kind.FACT, 5, null, null);
+        MemoryStore.SaveResult third = store.save(userRequest("member-1"), "新的",
+                MemoryStore.Kind.FACT, 3, null, null);
+
+        assertEquals("created", third.action());
+        assertEquals(low.id(), third.evictedId());
+        assertEquals(2, store.size());
+        List<String> texts = store.entriesForUser("group-1", "member-1").stream()
+                .map(MemoryStore.Entry::text).toList();
+        assertTrue(texts.contains("重要"));
+        assertTrue(texts.contains("新的"));
+        assertFalse(texts.contains("不重要"));
     }
 
     @Test
@@ -142,7 +156,7 @@ class MemoryStoreTest {
     void textIsCleanedAndOverlongTextIsRejected() {
         MemoryStore store = new MemoryStore(dir, memoryConfig());
         assertThrows(IllegalArgumentException.class, () -> store.save(userRequest("member-1"),
-                "a".repeat(201), MemoryStore.Kind.FACT, 3, null, null));
+                "a".repeat(501), MemoryStore.Kind.FACT, 3, null, null));
         MemoryStore.SaveResult saved = store.save(userRequest("member-1"), "第一行\n第二行\u0007",
                 MemoryStore.Kind.NOTE, 3, null, null);
         assertEquals("第一行 第二行", saved.text());

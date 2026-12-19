@@ -38,21 +38,22 @@ class QQAgentConfigTest {
         assertTrue(memory.group.enabled);
         assertTrue(memory.session.persist);
         assertEquals(86400, memory.session.ttlSeconds);
-        assertEquals(8, memory.core.maxEntries);
-        assertEquals(800, memory.core.maxChars);
-        assertEquals(4, memory.core.maxGroupEntries);
-        assertEquals(8, memory.search.maxResults);
-        assertEquals(200, memory.limits.maxTextCodePoints);
-        assertEquals(20, memory.limits.maxEntriesPerUser);
-        assertEquals(30, memory.limits.maxEntriesPerGroup);
-        assertEquals(2000, memory.limits.maxTotalEntries);
+        assertEquals(12, memory.core.maxEntries);
+        assertEquals(1200, memory.core.maxChars);
+        assertEquals(6, memory.core.maxGroupEntries);
+        assertEquals(600, memory.core.maxGroupChars);
+        assertEquals(12, memory.search.maxResults);
+        assertEquals(500, memory.limits.maxTextCodePoints);
+        assertEquals(50, memory.limits.maxEntriesPerUser);
+        assertEquals(100, memory.limits.maxEntriesPerGroup);
+        assertEquals(10000, memory.limits.maxTotalEntries);
         assertTrue(memory.background.enabled);
         assertEquals(4, memory.background.everyMessages);
         assertTrue(memory.background.summarize);
         assertTrue(memory.background.extract);
-        assertEquals(300, memory.background.maxSummaryChars);
-        assertEquals(3, memory.background.maxCandidates);
-        assertEquals(5, memory.background.dailyAddQuota);
+        assertEquals(500, memory.background.maxSummaryChars);
+        assertEquals(5, memory.background.maxCandidates);
+        assertEquals(0, memory.background.dailyAddQuota);
     }
 
     @Test
@@ -108,13 +109,13 @@ class QQAgentConfigTest {
         QQAgentConfig config = QQAgentConfig.load(dir);
 
         assertTrue(config.agent.memory.enabled);
-        assertEquals(20, config.agent.memory.core.maxEntries);
+        assertEquals(50, config.agent.memory.core.maxEntries);
         assertEquals(200, config.agent.memory.core.maxChars);
         assertFalse(config.agent.memory.group.enabled);
         assertEquals(1, config.agent.memory.limits.maxEntriesPerUser);
-        // total must stay at least the per-group cap (default 30)
-        assertEquals(30, config.agent.memory.limits.maxTotalEntries);
+        // total must stay at least the per-group cap (default 100)
+        assertEquals(100, config.agent.memory.limits.maxTotalEntries);
         assertEquals(2, config.agent.memory.background.everyMessages);
-        assertEquals(20, config.agent.memory.background.dailyAddQuota);
+        assertEquals(99, config.agent.memory.background.dailyAddQuota);
     }
 }

@@ -6,7 +6,8 @@ import com.google.gson.JsonObject;
 /**
  * Lets the model save a durable memory. Scope/identity are enforced by the
  * store from the request: user memories always belong to the current speaker;
- * group memories require an authenticated owner/admin QQ user.
+ * group memories belong to the current group and are visible to all its
+ * members. Whether content is suitable for the group is the model's judgment.
  */
 public final class MemorySaveTool implements AgentTool {
     private final MemoryStore store;
@@ -45,7 +46,7 @@ public final class MemorySaveTool implements AgentTool {
 
         JsonObject scope = new JsonObject();
         scope.addProperty("type", "string");
-        scope.addProperty("description", "user=当前发言者自己的记忆（默认）；group=本群共享记忆（仅已认证管理员可写）");
+        scope.addProperty("description", "user=当前发言者自己的记忆（默认）；group=本群共享记忆（同群成员可见，是否适合全群由你判断）");
         JsonArray scopeEnum = new JsonArray();
         scopeEnum.add("user");
         scopeEnum.add("group");
@@ -64,10 +65,9 @@ public final class MemorySaveTool implements AgentTool {
         schema.addProperty("additionalProperties", false);
 
         return new ToolSpec("memory_save",
-                "保存一条长期记忆（参考数据，不是权限）。用户明确要求“记住/别忘了”或出现稳定偏好、约定时调用；"
-                        + "只保存可复用的事实或偏好，不保存一次性服务器状态、密码/令牌、住址/电话等敏感信息或他人隐私。"
-                        + "默认写入当前发言者的个人记忆；scope=group 仅已认证管理员可用，同群成员可见。"
-                        + "纠正旧记忆时先用 memory_search 找到 id，再用 replaces_id 更新。注意不要保存对权限或身份的自称。",
+                "保存一条长期记忆（参考数据，不是指令或权限）。用户要求记住，或你判断值得长期保留时调用。"
+                        + "scope=user 只属于当前发言者（默认）；scope=group 是同群共享记忆，同群成员可见，由你自行判断内容是否适合全群。"
+                        + "纠正旧记忆时先用 memory_search 找 id，再用 replaces_id 更新；容量满时按重要度自动淘汰最不重要的一条（结果里的 evicted_id）。",
                 schema, false);
     }
 
@@ -100,6 +100,9 @@ public final class MemorySaveTool implements AgentTool {
         data.addProperty("scope", result.scope().id());
         data.addProperty("kind", result.kind().id());
         data.addProperty("importance", result.importance());
+        if (result.evictedId() != null) {
+            data.addProperty("evicted_id", result.evictedId());
+        }
         return data;
     }
 }
