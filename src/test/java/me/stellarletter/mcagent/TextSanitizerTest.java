@@ -13,7 +13,29 @@ class TextSanitizerTest {
     void removesColorCodesAndUrls() {
         String result = TextSanitizer.sanitizeReply("§a你好\nhttps://example.com/path §r世界", 200);
 
-        assertEquals("你好 （链接已省略） 世界", result);
+        assertEquals("你好\n（链接已省略） 世界", result);
+    }
+
+    @Test
+    void keepsMarkdownStructureAndLineBreaks() {
+        String markdown = "# 标题\n\n- **加粗** 项\n  - *斜体* 项\n\n> 引用\n\n***";
+
+        assertEquals(markdown, TextSanitizer.sanitizeReply(markdown));
+    }
+
+    @Test
+    void markdownLinksKeepOnlyLabelsAndImagesAreOmitted() {
+        String result = TextSanitizer.sanitizeReply(
+                "看 [维基](https://example.com/wiki) 和 ![图](https://example.com/a.png) 以及 https://example.com");
+
+        assertEquals("看 维基 和 （图片已省略） 以及 （链接已省略）", result);
+    }
+
+    @Test
+    void modelSeparatorLineSplitsMessagesWithoutRuntimeRewriting() {
+        List<String> parts = TextSanitizer.splitReply("第一条 **加粗**\n---\n第二条", 160, 5);
+
+        assertEquals(List.of("第一条 **加粗**", "第二条"), parts);
     }
 
     @Test

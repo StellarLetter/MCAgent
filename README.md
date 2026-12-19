@@ -8,7 +8,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 > 群全量消息与主动激活（0.10.0 已实现）：[docs/group-messages.md](docs/group-messages.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
-## 当前版本（0.10.0）
+## 当前版本（0.11.0）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；
 - **群全量消息与主动激活（0.10.0）**：`groupMessages.enabled=true` 时把群全量消息按群滚动保存到 `config/mcagent/group-messages/<group_openid>.jsonl`（每群最多 `maxMessages` 条，默认 500）；`groupMessages.activation.enabled=true` 时每 `batchSeconds`（默认 10 秒）用大模型批量判断新消息是否提到机器人（称呼配置 `activation.names`），命中后发起一轮主动激活。主动激活轮次**不继承 `/sudo`**，最终文字不会发到群里：只有模型调用 `send_group_message` 工具才真正发送 QQ 主动消息（不带 `msg_id`，受 Bot 30/分、群 20/分、群 1000/日本地额度限制），不调用就保持安静；平台前提是群主在 QQ 里开启「接收群内全部消息」和「主动在群聊内发言」，详见 [docs/group-messages.md](docs/group-messages.md)；
@@ -24,7 +24,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **渐进式披露知识库**：`config/mcagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/mcagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/mcagent/system-prompt.txt`、`config/mcagent/user-message.txt`；修改后 `/mcagent reload` 生效；
 - 认证记录持久化在 `config/mcagent/auth.json`，绑定记录持久化在 `config/mcagent/bindings.json`；待处理回执只在内存、10 分钟过期；
-- 模型最终回复以 `msg_id` 被动回复；超过 `llm.maxReplyCodePoints`（每条上限）时按句末/逗号/空格边界拆成多条（同一条用户消息最多 5 条被动回复，`msg_seq` 递增），仍然超出时最后一条以 `…（后续内容过长，已省略）` 标出，不再无声截断；
+- **QQ Markdown 与模型自主分条（0.11.0）**：最终回复以 `msg_id` 被动回复，使用 QQ 原生 Markdown 消息（`msg_type=2`，`markdown.content`）；模型可用单独一行 `---` 把回复拆成多条 QQ 消息（`msg_seq` 递增，最多 5 条）；单条仍超过 `llm.maxReplyCodePoints` 时由运行时按句末/逗号/空格边界兜底拆分，仍然超出时最后一条以 `…（后续内容过长，已省略）` 标出，不再无声截断；清洗会保留换行与 Markdown（标题/加粗/列表/引用等），颜色码、控制字符和 URL 仍被去除；
 - **记忆（默认启用；设计原则：信任模型自己的判断，减少人工维护）**，详见 [docs/memory.md](docs/memory.md)：
   - **会话记忆（L2）**：按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的上下文；默认持久化到 `config/mcagent/memory/sessions.json`，TTL 24 小时、最多 256 个 session，重启/`/mcagent reload` 后仍能继续；`agent.memory.session.persist=false` 可回到仅内存 10 分钟。只保存 user / assistant 最终文本，不保存 tool 流量；
   - **长期记忆（L3）**：结构化条目（事实/偏好/约定/事件/备注），模型通过 `memory_save`（保存或 `replaces_id` 更新）、`memory_search`（关键词检索 / 列出）、`memory_forget`（删除）读写；每轮注入最多 12 条、1200 字的个人核心记忆，其余按需检索；每用户默认最多 50 条、每条最多 500 字，重复内容去重；容量满时自动淘汰该作用域中**重要度最低（并列取最旧）**的一条并在结果里返回 `evicted_id`，不再因满额拒绝写入；
@@ -191,7 +191,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `llm.maxOutputTokens`：请求里的 `max_tokens`，默认 2048（范围 64–8192）。注意推理 token（DeepSeek 推理模型的 `reasoning_content`）也计入这个预算：预算太小会在写出正文前被耗尽，表现为回答被截断、`finish_reason=length` 且正文为空，最终回复变成“助手暂时不可用”。0.6.1 起遇到 `finish_reason=length` 会记警告；若正文非空会给末尾补 `…`，正文为空则报错并在日志里提示提高上限或关闭思考。
 - `llm.disableThinking`：为 `true` 时请求体附加 `"thinking": {"type": "disabled"}`（DeepSeek 推理模型可用；2026-12-18 实测 `deepseek-flash` 有效，响应里不再有 `reasoning_content`）。默认 `false`，避免其他 OpenAI 兼容服务因未知字段报错；使用 `deepseek-flash` 时建议开启。开启时不会再发送 `reasoning_effort`（以关闭思考为准）。
 - `llm.reasoningEffort`：思考强度/推理强度，空字符串（默认）表示不发送该字段、由服务商决定（DeepSeek `deepseek-flash` 默认开启思考且 effort=high）。可选值（大小写不敏感，去掉首尾空白后）：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`ultra`、`max`；其他值按未设置处理（空字符串，不发送该字段）。`disableThinking=true` 时不发送该字段。DeepSeek 官方映射：`minimal`→low，`medium`/`xhigh`→high，`ultra`→max；`none` 表示关闭思考。API 字段为 OpenAI 兼容的 `reasoning_effort`。
-- `llm.maxReplyCodePoints`：单条 QQ 回复的最大码点数（默认 160，范围 40–1000）。超长回复会按句末（。！？；…等）→ 逗号/顿号/空格 → 硬切的优先级拆成多条被动回复，`msg_seq` 依次为 1..5；超过 5 条的部分省略，最后一条以 `…（后续内容过长，已省略）` 结尾。
+- `llm.maxReplyCodePoints`：单条 QQ 回复的最大码点数（默认 160，范围 40–1000）。模型用单独一行 `---` 划分的每条消息会原样发送；单条仍超长时按句末（。！？；…等）→ 逗号/顿号/空格 → 硬切的优先级兜底拆成多条被动回复，`msg_seq` 依次为 1..5；超过 5 条的部分省略，最后一条以 `…（后续内容过长，已省略）` 结尾。
 - `agent.detailedLog` / `agent.detailedLogFile`：详细日志开关（默认 true）与文件路径（默认 `logs/mcagent-detailed.log`，相对服务端目录；绝对路径也接受）。详细日志每行一条事件，带时间、线程和类别（`receive`/`request`/`prompt`/`model-request`/`llm-request`/`llm-response`/`tool-result`/`reply`/`reply-sent`/`drop`/`error` 等），记录 QQ 消息文本、系统提示词、模型请求摘要与原始回复（含 reasoning 与 usage）、工具参数/结果、回复分段与发送结果；多行内容以 `\n` 转义在同一行。文件超过 8 MB 时下次打开会滚动为 `<文件名>.1`。开启后 `reload` 立即切换（config 重新读取后调用），关闭后不再写入。**注意：该文件含 QQ 消息与模型文本，属于调试数据，不要公开分享；开启文件工具后，工具参数/结果中的文件内容也会写入详细日志；appSecret、API key、access token 不会写入。**
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。`agent.maxSteps` 默认 4，允许 1–64；`agent.maxToolCalls` 默认 4，允许 1–512（超出范围按边界值生效；0.9.1 及以前上限都是 8，配置 16/64 会被静默压成 8）。`/mcagent reload` 会重新读取并立即生效。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/mcagent auth`。
@@ -367,7 +367,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/MCAgent-0.10.0.jar`。
+产物：`build/libs/MCAgent-0.11.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `MCAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -381,7 +381,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 3. 限流通过后投递到容量 32 的单线程队列 `MCAgent-Worker`；队列满/限流丢弃并计数；
 4. AgentLoop 组装系统提示（基础提示词 + 知识库目录 + 记忆规则/核心记忆/群记忆/会话摘要 + 文件工作区规则 + 最后的系统身份备注）和同用户短期上下文，连同当前消息交给模型，模型可返回原生 `tool_calls`；
 5. ToolExecutor 校验参数；需要游戏状态的工具放到 server thread 执行（单次超时 2 秒），`memory_*` 与 `workspace_*` 工具声明 `runsOnServerThread()=false` 在 agent worker 上直接执行；把 JSON 工具结果作为 role:"tool" 消息回给模型；最多 4 步/4 次工具调用；
-6. 模型给出最终文本后，清洗（颜色码/控制字符/URL）并按 `llm.maxReplyCodePoints` 拆成最多 5 条（句末优先，`msg_seq=1..N`），以 `POST /v2/groups/{group_openid}/messages` + `msg_id` 被动回复；超过 5 条的部分省略并在最后一条标出 `…（后续内容过长，已省略）`；
+6. 模型给出最终文本后，清洗（保留换行与 Markdown，去颜色码/控制字符/URL），按模型用单独一行 `---` 划分的消息逐条发送（最多 5 条，`msg_seq=1..N`），以 `POST /v2/groups/{group_openid}/messages` + `msg_id` 被动回复，消息为 QQ Markdown（`msg_type=2`，`markdown.content`）；单条超过 `llm.maxReplyCodePoints` 时兜底拆分；超过 5 条的部分省略并在最后一条标出 `…（后续内容过长，已省略）`；
 7. 最终文本与用户输入写入会话记忆（L1；开启持久化时写 `sessions.json`）；每累计 4 条消息，`MCAgent-Memory` 后台线程按需调用模型更新摘要和候选记忆，结果不阻塞、不影响本条回复；
 8. 模型调用、解析、工具或超时出错时回复保守的“助手暂时不可用，请稍后再试。”，不会编造服务器数据。
 
@@ -434,6 +434,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 验证状态（2026-12-20）
 
+- v0.11.0（2026-12-20）：QQ 群回复改为原生 Markdown（`msg_type=2`，`markdown.content`）；模型用单独一行 `---` 自行分条，运行时按此逐条发送（最多 5 条、`msg_seq` 递增），单条超过 `llm.maxReplyCodePoints` 时才按句末/逗号兜底拆分；`TextSanitizer` 保留换行与 Markdown 结构，仍去掉颜色码、控制字符与 URL（Markdown 链接只留文字、图片省略）；默认系统提示词改为 QQ Markdown 子集 + `---` 分条说明；`ProactiveSendTool` 同步支持。`gradlew.bat test` **164 个测试通过**；`MCAgent-0.11.0.jar` 已复制到本地测试服 `mods/`（旧 `MCAgent-0.10.0.jar` 已删除，服务器未重启），未在真实 QQ 群验证。
 - v0.10.0（2026-12-20）：群全量消息保存 + 主动激活/主动消息。新增 `GroupMessageStore`（每群 JSONL 滚动、去重、原子裁剪、坏行跳过、重载恢复）、`GroupActivationService`（批量判断、上下文、@ 去重、同群冷却、判断失败不激活）、`ProactiveSendTool`（仅主动轮可见的 `send_group_message`，不带 `msg_id`）、`ProactiveMessageLimiter`（Bot/群分钟与群每日额度、每日计数持久化），`AgentRequest` 增加 `proactive` 标志、`AgentLoop` 追加【主动激活】规则块并只记录实际发出的文本、`AgentTool/ToolRegistry/ToolExecutor` 按轮次控制工具可见性；`/mcagent status` 增加全量消息/激活/主动消息统计。`gradlew.bat test` **159 个测试通过**；未在真实 QQ 群联调（需群主打开平台开关并在运行中的服务端加载 0.10.0 jar）；`MCAgent-0.10.0.jar` 已复制到本地测试服 `mods/`（旧 `MCAgent-0.9.1.jar` 已删除），服务器未运行、未重启。
 - `gradlew.bat test` 通过（78 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试（frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/mcagent kb` 命令树注册与参数序列化，以及未知知识库搜索校验）和 QQ 绑定测试（回执/过期/持久化、一个 QQ 绑多个游戏号、一个游戏号只能绑一个 QQ、覆盖更新、`request_qq_bind` 工具、绑定注入身份备注、`/mcagent bind` 命令节点与玩家专属谓词）。
 - **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（256 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 23 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。

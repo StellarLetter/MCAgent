@@ -41,7 +41,7 @@ public final class ProactiveSendTool implements AgentTool {
         JsonObject properties = new JsonObject();
         JsonObject text = new JsonObject();
         text.addProperty("type", "string");
-        text.addProperty("description", "要发送到当前群的消息文本；会自动清洗并按长度分段");
+        text.addProperty("description", "要发送到当前群的消息文本，支持 QQ Markdown；需要分条时用单独一行 --- 分隔；会自动清洗并按长度分段");
         properties.add("text", text);
         schema.add("properties", properties);
         JsonArray required = new JsonArray();
@@ -52,7 +52,8 @@ public final class ProactiveSendTool implements AgentTool {
                 "在当前群主动发送一条消息（QQ 主动消息，不带 msg_id，受平台频率与每日额度限制）。"
                         + "只在主动激活轮次可用：本轮是系统判断群消息提到你后发起的，如果确实需要对这条消息发言，"
                         + "调用本工具发送；不需要发言就不要调用。本轮最终回复文字不会发给群。"
-                        + "text 会按配置长度自动分成最多 " + MAX_PARTS + " 段。",
+                        + "text 支持 QQ Markdown；模型用单独一行 " + TextSanitizer.MESSAGE_SEPARATOR
+                        + " 决定分条，超长部分由系统兜底拆分，最多 " + MAX_PARTS + " 条。",
                 schema, false);
     }
 

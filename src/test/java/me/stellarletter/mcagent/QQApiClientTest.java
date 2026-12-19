@@ -75,11 +75,12 @@ class QQApiClientTest {
         assertEquals("QQBot tok-123", messageAuth.get());
         assertEquals("/v2/groups/group%20openid/messages", messageRawPath.get());
         JsonObject body = JsonParser.parseString(messageBody.get()).getAsJsonObject();
-        assertEquals(0, body.get("msg_type").getAsInt());
-        assertEquals("你好", body.get("content").getAsString());
+        assertEquals(2, body.get("msg_type").getAsInt());
+        assertEquals("你好", body.getAsJsonObject("markdown").get("content").getAsString());
+        assertFalse(body.has("content"));
         assertEquals("message-1", body.get("msg_id").getAsString());
         assertEquals(1, body.get("msg_seq").getAsInt());
-        assertTrue(messageBody.get().contains("\"msg_type\":0"));
+        assertTrue(messageBody.get().contains("\"msg_type\":2"));
     }
 
     @Test
@@ -109,8 +110,9 @@ class QQApiClientTest {
         api.sendGroupMessage("group-1", "主动消息", null, 0);
 
         JsonObject body = JsonParser.parseString(messageBody.get()).getAsJsonObject();
-        assertEquals(0, body.get("msg_type").getAsInt());
-        assertEquals("主动消息", body.get("content").getAsString());
+        assertEquals(2, body.get("msg_type").getAsInt());
+        assertEquals("主动消息", body.getAsJsonObject("markdown").get("content").getAsString());
+        assertFalse(body.has("content"));
         assertFalse(body.has("msg_id"));
         assertFalse(body.has("msg_seq"));
     }
