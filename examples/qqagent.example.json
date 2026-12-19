@@ -73,6 +73,42 @@
       "requireReadBeforeCommand": true,
       "autoReload": true,
       "maxEntryChars": 6000
+    },
+    "memory": {
+      "enabled": true,
+      "core": {
+        "maxEntries": 8,
+        "maxChars": 800,
+        "maxGroupEntries": 4,
+        "maxGroupChars": 400
+      },
+      "search": {
+        "maxResults": 8
+      },
+      "limits": {
+        "maxTextCodePoints": 200,
+        "maxEntriesPerUser": 20,
+        "maxEntriesPerGroup": 30,
+        "maxTotalEntries": 2000
+      },
+      "session": {
+        "persist": true,
+        "ttlSeconds": 86400
+      },
+      "group": {
+        "enabled": true
+      },
+      "background": {
+        "enabled": true,
+        "everyMessages": 4,
+        "summarize": true,
+        "extract": true,
+        "maxSummaryChars": 300,
+        "summaryTtlSeconds": 2592000,
+        "maxCandidates": 3,
+        "dailyAddQuota": 5,
+        "timeoutSeconds": 20
+      }
     }
   }
 }

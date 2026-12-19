@@ -80,6 +80,29 @@ class QQAgentCommandsTest {
         assertSerializableArgument(name);
     }
 
+    @Test
+    void memoryCommandsAreRegisteredWithSerializableArguments() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        QQAgentCommands.register(dispatcher);
+        CommandNode<CommandSourceStack> memory = dispatcher.getRoot().getChild("qqagent").getChild("memory");
+        assertTrue(memory != null);
+        assertTrue(memory.getChild("reload") != null);
+        assertTrue(memory.getChild("clear-sessions") != null);
+
+        CommandNode<CommandSourceStack> list = memory.getChild("list");
+        assertTrue(list != null);
+        assertSerializableArgument(list.getChild("keyword"));
+        CommandNode<CommandSourceStack> forget = memory.getChild("forget");
+        assertTrue(forget != null);
+        assertSerializableArgument(forget.getChild("id"));
+        CommandNode<CommandSourceStack> purge = memory.getChild("purge");
+        assertTrue(purge != null);
+        CommandNode<CommandSourceStack> target = purge.getChild("target");
+        assertTrue(target != null);
+        assertSerializableArgument(target);
+        assertTrue(target.getChild("confirm") != null);
+    }
+
     private static void assertSerializableArgument(CommandNode<CommandSourceStack> node) {
         if (!(node instanceof ArgumentCommandNode<?, ?> argumentNode)) {
             throw new AssertionError("expected an argument node: " + node.getName());

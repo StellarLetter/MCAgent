@@ -56,6 +56,10 @@ public final class ToolExecutor implements ToolInvoker {
             return ToolResult.error("invalid arguments: " + invalid);
         }
 
+        if (!tool.runsOnServerThread()) {
+            return invokeDirect(tool, args, new ToolContext(server, request), call);
+        }
+
         CompletableFuture<JsonObject> future = new CompletableFuture<>();
         try {
             serverExecutor.execute(() -> {
@@ -90,6 +94,19 @@ public final class ToolExecutor implements ToolInvoker {
         } catch (Exception e) {
             LOGGER.warn("QQAgent tool {} failed: {}", call.name(), e.toString());
             DetailedLog.event("tool-error", "tool=" + call.name() + " error=" + e + "\n" + DetailedLog.stackTrace(e));
+            return ToolResult.error("tool execution failed");
+        }
+    }
+
+    private static ToolResult invokeDirect(AgentTool tool, JsonObject args, ToolContext context, ToolCall call) {
+        try {
+            return ToolResult.ok(tool.invoke(args, context));
+        } catch (IllegalArgumentException e) {
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=" + e);
+            return ToolResult.error("invalid arguments: " + e.getMessage());
+        } catch (Throwable t) {
+            LOGGER.warn("QQAgent tool {} failed: {}", call.name(), t.toString());
+            DetailedLog.event("tool-error", "tool=" + call.name() + " error=" + t + "\n" + DetailedLog.stackTrace(t));
             return ToolResult.error("tool execution failed");
         }
     }

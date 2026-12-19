@@ -1,0 +1,86 @@
+# AGENT.md — QQAgent 工作区说明
+
+QQAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群 @ 助手。设计文档见 `docs/`，行为以 `README.md` 为准。
+
+## 1. 修改流程：先 fork，完成后合并
+
+**任何改动都不得直接在主工作区（master）进行。** 每个会话/任务从 master 切出独立分支和工作树（git worktree），在独立目录里工作；完成后 rebase、合并回 master，再清理。
+
+```powershell
+cd D:\COSMOS\SMP\mods\QQAgent
+git worktree add ..\..\.worktrees\QQAgent\<task-slug> -b agent/<task-slug> master
+```
+
+- `<task-slug>`：英文小写 + 连字符，能描述任务（如 `memory`、`qq-bind`）。同名分支已存在时加后缀，不要复用它人的分支。
+- 工作树固定放在 `D:\COSMOS\SMP\.worktrees\QQAgent\<task-slug>`：在 mod 仓库之外，永不提交。工作树里的 `build/`、`.gradle/` 也不进 git。
+- 本仓库无远程，`master` 即主线；创建分支前先看 `git log -1 master` 与 `git worktree list`，其它会话可能刚合并过或正在并行工作。
+- 若 master 在你工作期间前进：`git rebase master`，解决冲突并重新构建、复测后再合并。
+- 只改自己的分支/工作树；不进去改、不切换、不删除别人的 worktree 和分支。
+
+### 1.1 提交
+
+- 每个逻辑变更一个 commit，格式 `type(scope): 描述`（如 `feat: QQAgent 记忆功能（0.8.0）`、`docs: …`、`fix: …`）。
+- 只 `git add` 自己的具体文件，禁止 `git add -A` / `git add .`。
+- 不推送远程（除非用户明确要求）；不提交 `build/`、`.gradle/`、日志、密钥、`config/qqagent/*`（含 QQ openid、记忆/会话数据）以及非源码 jar。
+- 改完源码要更新 README 与对应 `docs/`；版本号在 `build.gradle.kts` 与 README 同步。
+
+### 1.2 合并
+
+```powershell
+# 1. 在 worktree 里：rebase 到最新 master，重新构建通过
+cd D:\COSMOS\SMP\.worktrees\QQAgent\<task-slug>
+git rebase master
+.\gradlew.bat test build
+
+# 2. 在主工作区：确认干净后合并（--no-ff 保留任务边界）
+cd D:\COSMOS\SMP\mods\QQAgent
+git merge --no-ff agent/<task-slug> -m "merge: <task 摘要>"
+git worktree remove ..\..\.worktrees\QQAgent\<task-slug>
+```
+
+- 任务未完成或被放弃：保留分支与 worktree，不合并，向用户说明。
+- 合并后在主工作区再跑一次 `.\gradlew.bat test build`；需要本地测试服时再从主工作区部署（见 §3）。
+
+## 2. 构建与测试
+
+```powershell
+$env:JAVA_HOME = 'D:\Java\jdk-25.0.4.1+1'
+$env:GRADLE_USER_HOME = 'D:\Gradle\home'
+cd D:\COSMOS\SMP\.worktrees\QQAgent\<task-slug>
+.\gradlew.bat test
+.\gradlew.bat build
+```
+
+- Java 25，Fabric Loader 0.20.1+，Fabric API 0.169.4+26.4，Minecraft 26.4。
+- 产物 `build/libs/QQAgent-<version>.jar`。
+- 命令树/参数类型变更时，除单测外要保留 `QQAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `getString()`）。
+- 测试不启动 Minecraft 服务端；涉及服务端线程的工具执行通过假 executor 验证。
+
+## 3. 部署到本地测试服
+
+- `deployToTestServer` 的目标路径是相对**工程目录**的 `../../server/...`；在 `.worktrees/` 里运行会写到错误位置。**只能在主工作区、合并之后部署。**
+
+```powershell
+cd D:\COSMOS\SMP\mods\QQAgent
+.\gradlew.bat deployToTestServer
+```
+
+- 该任务只复制 jar 到 `D:\COSMOS\SMP\server\26.4-fabric-localtest\mods\`，**不会重启服务器**。
+- 同一 mod id 不能同时存在两份 `QQAgent-*.jar`：替换版本前先停服并删除旧 jar（运行中的服务端会锁住旧 jar；Windows 上无法运行时替换）。
+- 不擅自重启/停止本地测试服或 DSH；需要重启时先确认没有别的任务在用，并由用户或明确授权后执行。
+- 不部署云端，除非用户明确要求。
+
+## 4. 知识库与审批
+
+- 凡改动会影响玩家可见知识的内容（自研 mod 的指令/玩法/权限、服务器地址/端口/官网/QQ群、认证与邀请码规则、世界/对局/活动规则、mod 列表或客户端 mod 要求等），必须同步 `src/main/resources/qqagent/kb-defaults/` 与运行时 `config/qqagent/kb/`。规则见根仓库 `AGENT.md` §7：
+  - 指令根在 `mc-commands` 每个根一条，新增或改名指令根必须补条目（否则 `execute_game_command` 会被门禁拒绝）；同步 `examples/qqagent.example.json` 与 README。
+  - **任何 `kb-defaults/` 内容的修改都必须先列出草稿并请求用户审批，批准后再写入**；`server` 库逐条审批。运行时 `config/qqagent/kb/` 的改动同样先征得用户同意。
+- 知识库解析失败只产生警告并跳过坏条目/坏库；修改后运行 `gradlew.bat test`（默认知识库测试断言无警告），改完更新 `kb-defaults/manifest.txt`。
+
+## 5. 其他约定
+
+- 线程边界：模型/QQ 网络不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `QQAgent-Memory` 上进行。
+- 记忆不是权限：认证、绑定、`/sudo` 只由 `QQAuthStore` / `QQBindStore` / 服务端判定；不要把 `MemoryStore` 接入这些判断。
+- 隐私：`config/qqagent/memory/` 下含 QQ openid、对话摘要与用户事实；`logs/qqagent-detailed.log` 含消息全文。两者都是运行数据，不进 git、不公开分享。
+- 配置文件含密钥（`config/qqagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
+- 发现本文件与现状不符时顺手修正，并在提交信息里说明。

@@ -118,6 +118,21 @@ public final class QQBindStore {
         return List.copyOf(result);
     }
 
+    /** QQ identities bound to a Minecraft player name (case-insensitive, like Minecraft names). */
+    public synchronized List<Binding> bindingsForPlayer(String playerName) {
+        String name = TextSanitizer.cleanInput(playerName, 40);
+        if (name.isBlank()) {
+            return List.of();
+        }
+        List<Binding> result = new ArrayList<>();
+        for (Binding binding : bindings.values()) {
+            if (binding.playerName().equalsIgnoreCase(name)) {
+                result.add(binding);
+            }
+        }
+        return List.copyOf(result);
+    }
+
     public synchronized ReceiptRequest request(String groupOpenId, String memberOpenId, String nickname) {
         String group = requireId(groupOpenId, "group_openid");
         String member = requireId(memberOpenId, "member_openid");

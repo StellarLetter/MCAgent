@@ -51,6 +51,17 @@ class QQBindStoreTest {
     }
 
     @Test
+    void reverseLookupFindsBindingsByPlayerName() throws Exception {
+        QQBindStore store = QQBindStore.load(tempDir, () -> 1_000_000L);
+        QQBindStore.ReceiptRequest request = store.request("group-1", "member-1", "小明");
+        store.bind(request.receipt(), PLAYER_A, "Steve");
+
+        assertEquals(1, store.bindingsForPlayer("steve").size());
+        assertEquals("member-1", store.bindingsForPlayer("Steve").get(0).memberOpenId());
+        assertTrue(store.bindingsForPlayer("Alex").isEmpty());
+    }
+
+    @Test
     void playerCanOnlyBeBoundToOneQQIdentity() throws Exception {
         QQBindStore store = QQBindStore.load(tempDir, () -> 1_000_000L);
         QQBindStore.ReceiptRequest first = store.request("group-1", "member-1", "小明");

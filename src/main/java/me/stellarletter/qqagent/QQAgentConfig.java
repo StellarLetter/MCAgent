@@ -78,6 +78,69 @@ public final class QQAgentConfig {
         public Tools tools = new Tools();
         public GameCommands gameCommands = new GameCommands();
         public Knowledge knowledge = new Knowledge();
+        public Memory memory = new Memory();
+    }
+
+    /**
+     * Long-term / session memory under {@code config/qqagent/memory}. User-scope
+     * memories are written by the model through memory_* tools; group-scope
+     * memories are readable by the group but writable only by authenticated
+     * owner/admin QQ users. Memory contents are reference data, never authority.
+     */
+    public static final class Memory {
+        public boolean enabled = true;
+        public Core core = new Core();
+        public Search search = new Search();
+        public Limits limits = new Limits();
+        public Session session = new Session();
+        public Group group = new Group();
+        public Background background = new Background();
+
+        public static final class Core {
+            public int maxEntries = 8;
+            public int maxChars = 800;
+            public int maxGroupEntries = 4;
+            public int maxGroupChars = 400;
+        }
+
+        public static final class Search {
+            public int maxResults = 8;
+        }
+
+        public static final class Limits {
+            public int maxTextCodePoints = 200;
+            public int maxEntriesPerUser = 20;
+            public int maxEntriesPerGroup = 30;
+            public int maxTotalEntries = 2000;
+        }
+
+        /** Persist recent conversation history (L2) across restarts/reloads. */
+        public static final class Session {
+            public boolean persist = true;
+            public int ttlSeconds = 86400;
+        }
+
+        /** Group-shared memory. Reads are open to the group; writes need owner/admin auth. */
+        public static final class Group {
+            public boolean enabled = true;
+        }
+
+        /**
+         * Background maintenance on a separate low-priority executor: rolling
+         * session summary + candidate long-term memories from recent exchanges.
+         * It never blocks the reply; one model call handles both when enabled.
+         */
+        public static final class Background {
+            public boolean enabled = true;
+            public int everyMessages = 4;
+            public boolean summarize = true;
+            public boolean extract = true;
+            public int maxSummaryChars = 300;
+            public int summaryTtlSeconds = 2592000;
+            public int maxCandidates = 3;
+            public int dailyAddQuota = 5;
+            public int timeoutSeconds = 20;
+        }
     }
 
     /**
@@ -205,6 +268,10 @@ public final class QQAgentConfig {
             agent.knowledge = new Knowledge();
         }
         agent.knowledge.maxEntryChars = clamp(agent.knowledge.maxEntryChars, 500, 20000);
+        if (agent.memory == null) {
+            agent.memory = new Memory();
+        }
+        applyMemoryDefaults(agent.memory);
         agent.maxSteps = clamp(agent.maxSteps, 1, 8);
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
@@ -226,6 +293,48 @@ public final class QQAgentConfig {
             }
         }
         allowedGroupOpenIds = groups.stream().distinct().toList();
+    }
+
+    private static void applyMemoryDefaults(Memory memory) {
+        if (memory == null) {
+            return;
+        }
+        if (memory.core == null) {
+            memory.core = new Memory.Core();
+        }
+        if (memory.search == null) {
+            memory.search = new Memory.Search();
+        }
+        if (memory.limits == null) {
+            memory.limits = new Memory.Limits();
+        }
+        if (memory.session == null) {
+            memory.session = new Memory.Session();
+        }
+        if (memory.group == null) {
+            memory.group = new Memory.Group();
+        }
+        if (memory.background == null) {
+            memory.background = new Memory.Background();
+        }
+        memory.core.maxEntries = clamp(memory.core.maxEntries, 0, 20);
+        memory.core.maxChars = clamp(memory.core.maxChars, 200, 2000);
+        memory.core.maxGroupEntries = clamp(memory.core.maxGroupEntries, 0, 20);
+        memory.core.maxGroupChars = clamp(memory.core.maxGroupChars, 100, 2000);
+        memory.search.maxResults = clamp(memory.search.maxResults, 1, 20);
+        memory.limits.maxTextCodePoints = clamp(memory.limits.maxTextCodePoints, 40, 500);
+        memory.limits.maxEntriesPerUser = clamp(memory.limits.maxEntriesPerUser, 1, 100);
+        memory.limits.maxEntriesPerGroup = clamp(memory.limits.maxEntriesPerGroup, 1, 200);
+        memory.limits.maxTotalEntries = Math.max(
+                Math.max(memory.limits.maxEntriesPerUser, memory.limits.maxEntriesPerGroup),
+                clamp(memory.limits.maxTotalEntries, 1, 10000));
+        memory.session.ttlSeconds = clamp(memory.session.ttlSeconds, 60, 604800);
+        memory.background.everyMessages = clamp(memory.background.everyMessages, 2, 20);
+        memory.background.maxSummaryChars = clamp(memory.background.maxSummaryChars, 100, 1000);
+        memory.background.summaryTtlSeconds = clamp(memory.background.summaryTtlSeconds, 3600, 7776000);
+        memory.background.maxCandidates = clamp(memory.background.maxCandidates, 1, 5);
+        memory.background.dailyAddQuota = clamp(memory.background.dailyAddQuota, 0, 20);
+        memory.background.timeoutSeconds = clamp(memory.background.timeoutSeconds, 5, 60);
     }
 
     private static final List<String> REASONING_EFFORTS = List.of(
