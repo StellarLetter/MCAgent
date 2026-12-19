@@ -178,7 +178,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `llm.reasoningEffort`：思考强度/推理强度，空字符串（默认）表示不发送该字段、由服务商决定（DeepSeek `deepseek-flash` 默认开启思考且 effort=high）。可选值（大小写不敏感，去掉首尾空白后）：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`ultra`、`max`；其他值按未设置处理（空字符串，不发送该字段）。`disableThinking=true` 时不发送该字段。DeepSeek 官方映射：`minimal`→low，`medium`/`xhigh`→high，`ultra`→max；`none` 表示关闭思考。API 字段为 OpenAI 兼容的 `reasoning_effort`。
 - `llm.maxReplyCodePoints`：单条 QQ 回复的最大码点数（默认 160，范围 40–1000）。超长回复会按句末（。！？；…等）→ 逗号/顿号/空格 → 硬切的优先级拆成多条被动回复，`msg_seq` 依次为 1..5；超过 5 条的部分省略，最后一条以 `…（后续内容过长，已省略）` 结尾。
 - `agent.detailedLog` / `agent.detailedLogFile`：详细日志开关（默认 true）与文件路径（默认 `logs/qqagent-detailed.log`，相对服务端目录；绝对路径也接受）。详细日志每行一条事件，带时间、线程和类别（`receive`/`request`/`prompt`/`model-request`/`llm-request`/`llm-response`/`tool-result`/`reply`/`reply-sent`/`drop`/`error` 等），记录 QQ 消息文本、系统提示词、模型请求摘要与原始回复（含 reasoning 与 usage）、工具参数/结果、回复分段与发送结果；多行内容以 `\n` 转义在同一行。文件超过 8 MB 时下次打开会滚动为 `<文件名>.1`。开启后 `reload` 立即切换（config 重新读取后调用），关闭后不再写入。**注意：该文件含 QQ 消息与模型文本，属于调试数据，不要公开分享；开启文件工具后，工具参数/结果中的文件内容也会写入详细日志；appSecret、API key、access token 不会写入。**
-- 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。
+- 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。`agent.maxSteps` 默认 4，允许 1–64；`agent.maxToolCalls` 默认 4，允许 1–512（超出范围按边界值生效；0.9.1 及以前上限都是 8，配置 16/64 会被静默压成 8）。`/qqagent reload` 会重新读取并立即生效。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/qqagent auth`。
 - `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/qqagent bind`。
 - 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 包含 QQ openid/角色，`config/qqagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，都不要提交。

@@ -57,6 +57,30 @@ class QQAgentConfigTest {
     }
 
     @Test
+    void agentStepAndToolCallLimitsAllowLargeValuesAndClampOutOfRange(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve(QQAgentConfig.FILE_NAME), """
+                { "agent": { "maxSteps": 16, "maxToolCalls": 64 } }
+                """, StandardCharsets.UTF_8);
+        QQAgentConfig config = QQAgentConfig.load(dir);
+        assertEquals(16, config.agent.maxSteps);
+        assertEquals(64, config.agent.maxToolCalls);
+
+        Files.writeString(dir.resolve(QQAgentConfig.FILE_NAME), """
+                { "agent": { "maxSteps": 9999, "maxToolCalls": 99999 } }
+                """, StandardCharsets.UTF_8);
+        config = QQAgentConfig.load(dir);
+        assertEquals(64, config.agent.maxSteps);
+        assertEquals(512, config.agent.maxToolCalls);
+
+        Files.writeString(dir.resolve(QQAgentConfig.FILE_NAME), """
+                { "agent": { "maxSteps": 0, "maxToolCalls": -1 } }
+                """, StandardCharsets.UTF_8);
+        config = QQAgentConfig.load(dir);
+        assertEquals(1, config.agent.maxSteps);
+        assertEquals(1, config.agent.maxToolCalls);
+    }
+
+    @Test
     void workspaceDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
         QQAgentConfig defaults = QQAgentConfig.load(dir);
         assertFalse(defaults.agent.tools.workspace);

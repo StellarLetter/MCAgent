@@ -296,8 +296,8 @@ public final class QQAgentConfig {
             agent.workspace = new Workspace();
         }
         applyWorkspaceDefaults(agent.workspace);
-        agent.maxSteps = clamp(agent.maxSteps, 1, 8);
-        agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
+        agent.maxSteps = clamp(agent.maxSteps, 1, 64);
+        agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 512);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
         agent.toolTimeoutSeconds = clamp(agent.toolTimeoutSeconds, 1, 10);
         agent.detailedLogFile = firstNonBlank(agent.detailedLogFile, "logs/qqagent-detailed.log");
