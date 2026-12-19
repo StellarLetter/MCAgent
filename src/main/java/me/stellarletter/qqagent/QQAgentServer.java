@@ -148,6 +148,7 @@ public final class QQAgentServer {
                 + " tools=" + newConfig.agent.tools.get_server_status + "," + newConfig.agent.tools.list_players
                 + "," + newConfig.agent.tools.execute_game_command + "," + newConfig.agent.tools.request_qq_auth
                 + "," + newConfig.agent.tools.request_qq_bind
+                + "," + newConfig.agent.tools.workspace
                 + " knowledge=" + newConfig.agent.knowledge.enabled
                 + " memory=" + newConfig.agent.memory.enabled
                 + " memoryGroup=" + newConfig.agent.memory.group.enabled
@@ -631,6 +632,7 @@ public final class QQAgentServer {
                     .append(" | sessions=").append(rt.conversations.size())
                     .append(" | sessionsPersisted=").append(rt.conversations.persisted())
                     .append(" | memory=").append(rt.memory == null ? "disabled" : rt.memory.summary())
+                    .append(" | workspace=").append(rt.workspace == null ? "disabled" : rt.workspace.statusText())
                     .append(" | summaries=").append(rt.summaries == null ? 0 : rt.summaries.size())
                     .append(" | memoryJobs=").append(rt.maintenance == null ? "off" : rt.maintenance.stats())
                     .append(" | authAdmins=").append(rt.authStore.adminCount())
@@ -665,6 +667,7 @@ public final class QQAgentServer {
         final MemoryStore memory;
         final MemorySummaryStore summaries;
         final MemoryMaintenance maintenance;
+        final WorkspaceStore workspace;
         final AtomicBoolean active = new AtomicBoolean(true);
 
         Runtime(QQAgentConfig config, QQAgentPrompts.Content prompts) {
@@ -687,6 +690,11 @@ public final class QQAgentServer {
                             config.agent.memory.background.summaryTtlSeconds,
                             config.agent.history.maxSessions)
                     : null;
+            this.workspace = config.agent.tools.workspace
+                    ? new WorkspaceStore(configDir, server.getServerDirectory(), config.agent.workspace) : null;
+            if (this.workspace != null) {
+                LOGGER.info("QQAgent workspace: {}", this.workspace.statusText());
+            }
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
                     config.agent.rateLimit.perUserPerMinute,
@@ -734,6 +742,13 @@ public final class QQAgentServer {
                 toolList.add(new MemorySearchTool(this.memory));
                 toolList.add(new MemoryForgetTool(this.memory));
             }
+            if (this.workspace != null) {
+                toolList.add(new WorkspaceListTool(this.workspace));
+                toolList.add(new WorkspaceReadTool(this.workspace));
+                toolList.add(new WorkspaceWriteTool(this.workspace));
+                toolList.add(new WorkspaceEditTool(this.workspace));
+                toolList.add(new WorkspaceDeleteTool(this.workspace));
+            }
             if (config.agent.tools.execute_game_command) {
                 GameCommandCatalog commandCatalog = new GameCommandCatalog(config.agent.gameCommands);
                 if (commandCatalog.isEmpty()) {
@@ -768,7 +783,7 @@ public final class QQAgentServer {
                     ? new MemoryMaintenance(model, this.memory, this.summaries, this.conversations, config.agent)
                     : null;
             AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts,
-                    this.knowledge, this.memory, this.summaries, this.maintenance);
+                    this.knowledge, this.memory, this.summaries, this.maintenance, this.workspace);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints,
                     authStore::roleFor, bindStore::bindingsFor);

@@ -79,6 +79,22 @@ public final class QQAgentConfig {
         public GameCommands gameCommands = new GameCommands();
         public Knowledge knowledge = new Knowledge();
         public Memory memory = new Memory();
+        public Workspace workspace = new Workspace();
+    }
+
+    /**
+     * File workspace settings. Root is resolved against the config directory and
+     * must stay inside the server directory. {@code shared/} is readable and
+     * writable by every QQ session; {@code safe/} needs an authenticated
+     * owner/admin; {@code scope=any} (sudo turns only) is limited to the server
+     * directory. Limits below apply to the shared and safe workspaces.
+     */
+    public static final class Workspace {
+        public String rootDir = "qqagent/workspace";
+        public int maxReadBytes = 16384;
+        public int maxWriteBytes = 16384;
+        public int maxFiles = 500;
+        public int maxTotalBytes = 2097152;
     }
 
     /**
@@ -174,6 +190,8 @@ public final class QQAgentConfig {
         public boolean execute_game_command = false;
         public boolean request_qq_auth = true;
         public boolean request_qq_bind = true;
+        /** Registers workspace_list/read/write/edit/delete. Off by default. */
+        public boolean workspace = false;
     }
 
     /**
@@ -272,6 +290,10 @@ public final class QQAgentConfig {
             agent.memory = new Memory();
         }
         applyMemoryDefaults(agent.memory);
+        if (agent.workspace == null) {
+            agent.workspace = new Workspace();
+        }
+        applyWorkspaceDefaults(agent.workspace);
         agent.maxSteps = clamp(agent.maxSteps, 1, 8);
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 8);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
@@ -335,6 +357,18 @@ public final class QQAgentConfig {
         memory.background.maxCandidates = clamp(memory.background.maxCandidates, 1, 5);
         memory.background.dailyAddQuota = clamp(memory.background.dailyAddQuota, 0, 20);
         memory.background.timeoutSeconds = clamp(memory.background.timeoutSeconds, 5, 60);
+    }
+
+    private static void applyWorkspaceDefaults(Workspace workspace) {
+        if (workspace == null) {
+            return;
+        }
+        workspace.rootDir = firstNonBlank(workspace.rootDir, "qqagent/workspace");
+        workspace.maxReadBytes = clamp(workspace.maxReadBytes, 256, 65536);
+        workspace.maxWriteBytes = clamp(workspace.maxWriteBytes, 128, 65536);
+        workspace.maxFiles = clamp(workspace.maxFiles, 1, 5000);
+        workspace.maxTotalBytes = Math.max(workspace.maxWriteBytes,
+                clamp(workspace.maxTotalBytes, 1024, 67108864));
     }
 
     private static final List<String> REASONING_EFFORTS = List.of(

@@ -56,6 +56,38 @@ class QQAgentConfigTest {
     }
 
     @Test
+    void workspaceDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
+        QQAgentConfig defaults = QQAgentConfig.load(dir);
+        assertFalse(defaults.agent.tools.workspace);
+        assertEquals("qqagent/workspace", defaults.agent.workspace.rootDir);
+        assertEquals(16384, defaults.agent.workspace.maxReadBytes);
+        assertEquals(16384, defaults.agent.workspace.maxWriteBytes);
+        assertEquals(500, defaults.agent.workspace.maxFiles);
+        assertEquals(2097152, defaults.agent.workspace.maxTotalBytes);
+
+        Files.writeString(dir.resolve(QQAgentConfig.FILE_NAME), """
+                {
+                  "agent": {
+                    "workspace": {
+                      "rootDir": " ",
+                      "maxReadBytes": 1,
+                      "maxWriteBytes": 999999,
+                      "maxFiles": 0,
+                      "maxTotalBytes": 1
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        QQAgentConfig config = QQAgentConfig.load(dir);
+
+        assertEquals("qqagent/workspace", config.agent.workspace.rootDir);
+        assertEquals(256, config.agent.workspace.maxReadBytes);
+        assertEquals(65536, config.agent.workspace.maxWriteBytes);
+        assertEquals(1, config.agent.workspace.maxFiles);
+        assertEquals(65536, config.agent.workspace.maxTotalBytes);
+    }
+
+    @Test
     void missingMemorySectionUsesDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
         QQAgentConfig defaults = QQAgentConfig.load(dir);
         assertTrue(defaults.agent.memory.enabled);
