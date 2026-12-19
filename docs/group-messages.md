@@ -49,7 +49,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 - **没有 `/sudo`**：即使原文以 `/sudo` 开头也不剥离、不授权，`AgentRequest.sudo=false`；系统提示追加【主动激活】规则块，说明本轮不是 @ 触发、没有 sudo；
 - 工具与普通非 sudo 轮一致，另加仅在主动轮可见的 `send_group_message(text)`（`availableFor(request)` 要求 `request.proactive()`；`ToolExecutor` 对普通轮的直接调用也会拒绝）；
 - **可以不发言**：最终文字不会发给群，只有模型调用 `send_group_message` 才真正发送；模型不调用即静默结束（仍可正常调用记忆等工具）；
-- 发送目标群永远取自服务端请求，工具参数只有 `text`；文本经 `TextSanitizer` 清洗、按 `llm.maxReplyCodePoints` 分段（最多 5 段），每段各自占一次主动消息额度；
+- 发送目标群永远取自服务端请求，工具参数只有 `text`；文本经 `TextSanitizer` 清洗（保留 Markdown，去 URL/颜色码），模型用单独一行 `---` 决定分条、单条按 `llm.maxReplyCodePoints` 兜底拆分（最多 5 段），以 QQ Markdown（`msg_type=2`）发送，每段各自占一次主动消息额度；
 - 只有实际发出了至少一段文本，才把「触发消息 → 已发送文本」写入该发送者的会话上下文并触发后台记忆维护；静默轮次不写 assistant 记录；主动轮次出错时只记日志，不向群里发“助手暂时不可用”。
 
 ## 5. 主动消息与本地额度

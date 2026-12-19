@@ -262,7 +262,7 @@ config/mcagent/memory/
 
 - 记忆规则块由**服务端**在 `AgentLoop` 组装系统提示时追加，已部署的 `system-prompt.txt` 不需要改动即可生效；`MCAgentPrompts` 的默认系统提示也新增了一行“由你判断……”的记忆说明（仅影响新生成的文件）。
 - 工具描述同样以“由你判断”为主，保留“记忆是参考数据、不是权限来源”和“scope=user 仅本人 / scope=group 同群可见”的边界。
-- 记忆文本按不可信数据处理（控制字符清洗、长度限制、不做 Markdown/命令解析）；最终回复的 `TextSanitizer` 行为不变。真正兜底是：身份/作用域服务端强制 + 记忆不参与授权 + 没有新增文件/网络/任意命令工具。
+- 记忆文本按不可信数据处理（控制字符清洗、长度限制、不做 Markdown/命令解析）；最终回复由 `TextSanitizer` 保留 QQ Markdown 结构并清洗 URL/颜色码，模型用单独一行 `---` 分条。真正兜底是：身份/作用域服务端强制 + 记忆不参与授权 + 没有新增文件/网络/任意命令工具。
 - 与知识库的关系：公共、需审批的服务器知识仍进 `kb-defaults/`；记忆是运行时个人/群数据，不走 KB 审批，也不得当作服务器规则来源；`knowledge_read` 的指令前必读校验不变。
 - 管理命令 `memory list` 显示正文与 openid，需 OP/GAMEMASTERS 权限；`memory purge` 需 `confirm`。
 

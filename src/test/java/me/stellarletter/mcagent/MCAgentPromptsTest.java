@@ -27,6 +27,8 @@ class MCAgentPromptsTest {
         assertTrue(defaults.systemPrompt().contains("request_qq_bind"));
         assertTrue(defaults.systemPrompt().contains("/sudo"));
         assertTrue(defaults.systemPrompt().contains("workspace_list"));
+        assertTrue(defaults.systemPrompt().contains("Markdown"));
+        assertTrue(defaults.systemPrompt().contains("单独一行 --- 分隔"));
         assertTrue(defaults.userMessageTemplate().contains("{message}"));
 
         Files.writeString(tempDir.resolve("mcagent/system-prompt.txt"), "custom system", StandardCharsets.UTF_8);

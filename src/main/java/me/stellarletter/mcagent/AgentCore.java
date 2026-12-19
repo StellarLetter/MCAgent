@@ -8,8 +8,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Worker-side coordinator: cleans the input, runs the agent loop, and turns its
- * result into one QQ passive reply. It never touches the Minecraft server
- * thread; tools do that through ToolExecutor.
+ * result into one or more QQ passive Markdown replies (the model decides the
+ * message boundaries with a standalone {@code ---} line). It never touches the
+ * Minecraft server thread; tools do that through ToolExecutor.
  */
 public final class AgentCore {
     public static final String FALLBACK_REPLY = "助手暂时不可用，请稍后再试。";
@@ -155,6 +156,11 @@ public final class AgentCore {
             safe = FALLBACK_REPLY;
         }
         List<String> parts = TextSanitizer.splitReply(safe, maxReplyCodePoints, MAX_PASSIVE_REPLIES);
+        if (parts.isEmpty()) {
+            // The reply contained only message separators; never stay silent on an @ message.
+            safe = FALLBACK_REPLY;
+            parts = TextSanitizer.splitReply(safe, maxReplyCodePoints, MAX_PASSIVE_REPLIES);
+        }
         DetailedLog.event("reply", "message=" + message.id() + " sanitizedLength="
                 + safe.codePointCount(0, safe.length()) + " parts=" + parts.size()
                 + " maxPartCodePoints=" + maxReplyCodePoints + " text=" + DetailedLog.clip(safe, 4000));

@@ -12,7 +12,7 @@ import java.time.Duration;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Minimal QQ Bot REST client: gateway URL lookup and passive group replies. */
+/** Minimal QQ Bot REST client: gateway URL lookup and Markdown group replies. */
 public final class QQApiClient implements ReplySender {
     private final MCAgentConfig config;
     private final TokenManager tokens;
@@ -42,9 +42,11 @@ public final class QQApiClient implements ReplySender {
     @Override
     public void sendGroupMessage(String groupOpenId, String content, String messageId, int msgSeq) throws Exception {
         String encodedGroup = URLEncoder.encode(groupOpenId, StandardCharsets.UTF_8).replace("+", "%20");
+        JsonObject markdown = new JsonObject();
+        markdown.addProperty("content", content);
         JsonObject body = new JsonObject();
-        body.addProperty("msg_type", 0);
-        body.addProperty("content", content);
+        body.addProperty("msg_type", 2);
+        body.add("markdown", markdown);
         if (messageId != null && !messageId.isBlank()) {
             body.addProperty("msg_id", messageId);
             body.addProperty("msg_seq", Math.max(1, msgSeq));

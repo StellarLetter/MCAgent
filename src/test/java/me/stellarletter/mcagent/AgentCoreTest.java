@@ -31,6 +31,22 @@ class AgentCoreTest {
     }
 
     @Test
+    void modelSeparatedMarkdownMessagesAreSentAsSeparatePassiveReplies() {
+        List<String> contents = new ArrayList<>();
+        List<Integer> seqs = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> finalTurn("# 标题\n\n第一条\n---\n**第二条**"), null,
+                (group, content, messageId, seq) -> {
+                    contents.add(content);
+                    seqs.add(seq);
+                });
+
+        core.handle(MESSAGE);
+
+        assertEquals(List.of("# 标题\n\n第一条", "**第二条**"), contents);
+        assertEquals(List.of(1, 2), seqs);
+    }
+
+    @Test
     void longReplyIsSentAsSeveralPassiveRepliesWithIncreasingSeq() {
         List<String> contents = new ArrayList<>();
         List<Integer> seqs = new ArrayList<>();
@@ -62,6 +78,17 @@ class AgentCoreTest {
 
         assertEquals(AgentCore.MAX_PASSIVE_REPLIES, contents.size());
         assertTrue(contents.get(contents.size() - 1).endsWith(TextSanitizer.TRUNCATED_MARKER));
+    }
+
+    @Test
+    void separatorOnlyReplyGetsFallback() {
+        AtomicReference<String> sent = new AtomicReference<>();
+        AgentCore core = core((messages, tools, timeout) -> finalTurn("---"), null,
+                (group, content, messageId, seq) -> sent.set(content));
+
+        core.handle(MESSAGE);
+
+        assertEquals(AgentCore.FALLBACK_REPLY, sent.get());
     }
 
     @Test
