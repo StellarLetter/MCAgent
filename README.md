@@ -3,11 +3,11 @@
 Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
-> 记忆功能（0.8.0 已实现）：[docs/memory.md](docs/memory.md)
+> 记忆功能：[docs/memory.md](docs/memory.md)
 > 文件工作区（0.9.0 已实现）：[docs/workspace.md](docs/workspace.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENT.md](AGENT.md)
 
-## 当前版本（0.9.0）
+## 当前版本（0.9.1）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -23,12 +23,12 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
 - 认证记录持久化在 `config/qqagent/auth.json`，绑定记录持久化在 `config/qqagent/bindings.json`；待处理回执只在内存、10 分钟过期；
 - 模型最终回复以 `msg_id` 被动回复；超过 `llm.maxReplyCodePoints`（每条上限）时按句末/逗号/空格边界拆成多条（同一条用户消息最多 5 条被动回复，`msg_seq` 递增），仍然超出时最后一条以 `…（后续内容过长，已省略）` 标出，不再无声截断；
-- **记忆（0.8.0，默认启用）**，详见 [docs/memory.md](docs/memory.md)：
+- **记忆（默认启用；设计原则：信任模型自己的判断，减少人工维护）**，详见 [docs/memory.md](docs/memory.md)：
   - **会话记忆（L2）**：按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的上下文；默认持久化到 `config/qqagent/memory/sessions.json`，TTL 24 小时、最多 256 个 session，重启/`/qqagent reload` 后仍能继续；`agent.memory.session.persist=false` 可回到仅内存 10 分钟。只保存 user / assistant 最终文本，不保存 tool 流量；
-  - **长期记忆（L3）**：结构化条目（事实/偏好/约定/事件/备注），模型通过 `memory_save`（保存或 `replaces_id` 更新）、`memory_search`（关键词检索 / 列出）、`memory_forget`（删除）读写；每轮只注入最多 8 条、800 字的个人核心记忆，其余按需检索；每用户最多 20 条、每条最多 200 字，重复内容去重，超限拒绝写入而不是静默淘汰；
-  - **群共享记忆（默认启用）**：`scope=group` 条目同群成员可读，只有通过 `/qqagent auth` 认证的 owner/admin QQ 用户可写（服务端强制）；每群最多 30 条；`agent.memory.group.enabled=false` 可关闭；
-  - **后台记忆维护（默认启用）**：每累计 4 条消息（约 2 轮）在独立低优先级单线程 `QQAgent-Memory` 上做一次模型调用，滚动更新会话摘要（≤300 字）并最多提取 3 条候选个人记忆（每用户每日最多自动新增 5 条）；不阻塞回复，不自动删除/更新已有记忆；
-  - 记忆只是**参考数据**，不是指令或权限；身份/权限/`/sudo`/绑定仍只看现有服务端 store 和每轮系统身份备注；记忆内容不能代替知识库的指令前必读。管理员可用 `/qqagent memory ...` 查看、按 id 删除、按玩家名/QQ 身份清理、清空会话记忆；
+  - **长期记忆（L3）**：结构化条目（事实/偏好/约定/事件/备注），模型通过 `memory_save`（保存或 `replaces_id` 更新）、`memory_search`（关键词检索 / 列出）、`memory_forget`（删除）读写；每轮注入最多 12 条、1200 字的个人核心记忆，其余按需检索；每用户默认最多 50 条、每条最多 500 字，重复内容去重；容量满时自动淘汰该作用域中**重要度最低（并列取最旧）**的一条并在结果里返回 `evicted_id`，不再因满额拒绝写入；
+  - **群共享记忆（默认启用）**：`scope=group` 条目同群成员可读；**不再要求管理员认证**——由模型根据内容判断是否适合全群，当前发言者所在群的成员都可通过模型请求保存/更新/删除，服务端只强制同一群作用域；每群默认最多 100 条；`agent.memory.group.enabled=false` 可关闭；
+  - **后台记忆维护（默认启用）**：每累计 4 条消息（约 2 轮）在独立低优先级单线程 `QQAgent-Memory` 上做一次模型调用，滚动更新会话摘要（默认 ≤500 字）并由模型自行决定对个人记忆/当前群共享记忆执行 `add` / `update` / `delete` / `noop`（默认每次最多 5 条操作；`dailyAddQuota` 默认 0 = 不限制自动新增）；来源标 `auto`；不阻塞回复；
+  - 记忆只是**参考数据**，不是指令或权限；身份/权限/`/sudo`/绑定仍只看现有服务端 store 和每轮系统身份备注；记忆内容不能代替知识库的指令前必读。身份隔离（不能跨用户/跨群读写）保留。管理员可用 `/qqagent memory ...` 查看、按 id 删除、按玩家名/QQ 身份清理、清空会话记忆；
 - 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮）的短期上下文（L1），TTL 10 分钟（开启持久化时为 24 小时）、最多 256 个 session；不混用户；
 - 限流：3 秒冷却、6 次/分/用户、12 次/分/群；worker 队列 32；
 - `/qqagent reload`：异步重新读取配置与提示词、重建模型/工具并重连 QQ 网关，不阻塞服务器主线程；长期记忆保留，开启 `memory.session.persist` 时会话记忆也从磁盘恢复；
@@ -129,17 +129,17 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
     "memory": {
       "enabled": true,
       "core": {
-        "maxEntries": 8,
-        "maxChars": 800,
-        "maxGroupEntries": 4,
-        "maxGroupChars": 400
+        "maxEntries": 12,
+        "maxChars": 1200,
+        "maxGroupEntries": 6,
+        "maxGroupChars": 600
       },
-      "search": { "maxResults": 8 },
+      "search": { "maxResults": 12 },
       "limits": {
-        "maxTextCodePoints": 200,
-        "maxEntriesPerUser": 20,
-        "maxEntriesPerGroup": 30,
-        "maxTotalEntries": 2000
+        "maxTextCodePoints": 500,
+        "maxEntriesPerUser": 50,
+        "maxEntriesPerGroup": 100,
+        "maxTotalEntries": 10000
       },
       "session": { "persist": true, "ttlSeconds": 86400 },
       "group": { "enabled": true },
@@ -148,10 +148,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
         "everyMessages": 4,
         "summarize": true,
         "extract": true,
-        "maxSummaryChars": 300,
+        "maxSummaryChars": 500,
         "summaryTtlSeconds": 2592000,
-        "maxCandidates": 3,
-        "dailyAddQuota": 5,
+        "maxCandidates": 5,
+        "dailyAddQuota": 0,
         "timeoutSeconds": 20
       }
     },
@@ -183,7 +183,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/qqagent bind`。
 - 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 包含 QQ openid/角色，`config/qqagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，都不要提交。
 - `agent.tools.workspace`（默认 `false`）：开启后注册 `workspace_list`、`workspace_read`、`workspace_write`、`workspace_edit`、`workspace_delete`。`agent.workspace`：`rootDir`（默认 `qqagent/workspace`，相对 `config/`，最终解析后必须位于服务器目录内，否则退回 `config/qqagent/workspace`）、`maxReadBytes`/`maxWriteBytes`（单文件读写上限，默认 16384，范围 256–65536 / 128–65536）、`maxFiles`/`maxTotalBytes`（shared 与 safe 各自的工作区文件数与总大小上限，默认 500 / 2097152；`maxTotalBytes` 不小于 `maxWriteBytes`）。`/qqagent reload` 生效。`scope=any` 与删除权限只认本轮的服务器端 `AgentRequest.sudo()` 与认证角色，与配置无关。
-- `agent.memory`：记忆功能配置，全部有默认值（旧配置缺少该段时按默认值启用：用户记忆、群共享记忆、会话持久化、后台维护都开启）。`enabled=false` 时不注册 `memory_*` 工具、不注入记忆块、不持久化会话，已有记忆文件保留；`core.maxEntries/maxChars` 控制每轮个人核心记忆的条数/字数（群记忆用 `maxGroupEntries/maxGroupChars`）；`search.maxResults` 控制 `memory_search` 默认条数（1–20）；`limits` 控制每条正文长度、每用户/每群/全局条目上限（超限拒绝新写入而非淘汰旧条目；`maxTotalEntries` 自动不小于每用户/每群上限）；`session.persist/ttlSeconds` 控制 L2 会话记忆是否落盘及 TTL（60–604800 秒）；`group.enabled` 控制群共享记忆（默认 `true`；写入仍只限已认证 owner/admin）；`background` 控制后台摘要/抽取：`everyMessages` 为触发间隔消息数（2–20，一次问答 2 条消息）、`summarize/extract` 分别开关摘要与候选事实抽取、`maxSummaryChars`、`summaryTtlSeconds`、`maxCandidates`（1–5）、`dailyAddQuota`（每用户每日自动新增上限，0–20）、`timeoutSeconds`。数值超范围会被夹取。
+- `agent.memory`：记忆功能配置，全部有默认值（旧配置缺少该段时按默认值启用：用户记忆、群共享记忆、会话持久化、后台维护都开启）。`enabled=false` 时不注册 `memory_*` 工具、不注入记忆块、不持久化会话，已有记忆文件保留；`core.maxEntries/maxChars` 控制每轮个人核心记忆的条数/字数（默认 12 条 / 1200 字；群记忆用 `maxGroupEntries/maxGroupChars`，默认 6 条 / 600 字）；`search.maxResults` 控制 `memory_search` 默认条数（1–50，默认 12）；`limits` 控制每条正文长度（默认 500 字，40–2000）、每用户/每群/全局条目上限（默认 50/100/10000；`maxTotalEntries` 自动不小于每用户/每群上限）。**容量满时不再拒绝写入**：按重要度最低（并列取最旧）自动淘汰一条，结果里返回 `evicted_id`，由模型给出的 `importance` 决定保留什么；`session.persist/ttlSeconds` 控制 L2 会话记忆是否落盘及 TTL（60–604800 秒）；`group.enabled` 控制群共享记忆（默认 `true`；**不再要求 QQ 管理员认证，由模型判断内容是否适合全群**，服务端只强制同群作用域）；`background` 控制后台摘要/维护：`everyMessages` 为触发间隔消息数（默认 4，2–50；一次问答 2 条消息）、`summarize/extract` 分别开关摘要与记忆维护、`maxSummaryChars`（默认 500，100–2000）、`summaryTtlSeconds`、`maxCandidates`（默认 5，1–20；每次最多处理的记忆操作数）、`dailyAddQuota`（每身份每日自动**新增**上限，默认 0 = 不限制，0–500）、`timeoutSeconds`（5–120）。数值超范围会被夹取。
 - 记忆数据位于 `config/qqagent/memory/`：`memories.json`（长期记忆）、`sessions.json`（持久化会话）、`summaries.json`（会话摘要）；损坏的 `memories.json`/`sessions.json` 会被改名为 `*.corrupt-<时间戳>` 并以空数据继续，不会让 bot 离线。这些文件含 QQ openid、对话摘要与用户事实，**不要提交或公开分享**；清理记忆不会自动清理 `logs/qqagent-detailed.log`。后台维护每次调用同一 LLM（无工具），会增加 token 成本；不需要时设 `background.enabled=false` 或对应开关为 `false`。
 
 ### 提示词文件
@@ -195,19 +195,21 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 文件不存在时自动生成默认内容；修改后执行 `/qqagent reload`（或重启）生效。用户消息模板采用一次替换，不会递归展开用户输入里的占位符。系统提示词为空、用户模板缺少 `{message}` 时，reload 会保留旧 runtime 并在日志中报错。
 
-### 记忆（会话记忆 / 长期记忆，0.8.0）
+### 记忆（会话记忆 / 长期记忆）
+
+设计原则：**信任模型自己的判断**。服务端只强制身份隔离、作用域（同群/本人）、“记忆不是指令或权限”和进程/文件边界；保存什么、存到个人还是群共享、何时更新/删除、容量满时淘汰哪类内容（由模型给出的 `importance` 决定）都交给模型，尽量减少管理员逐条维护。
 
 - **L1 工作记忆**：`ConversationStore` 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮），只存 user / assistant 最终文本。
 - **L2 会话记忆**：`agent.memory.session.persist=true`（默认）时同一份上下文写入 `config/qqagent/memory/sessions.json`，TTL 由 `agent.memory.session.ttlSeconds`（默认 86400 秒）控制；`/qqagent reload`、重启后继续可用。`persist=false` 时回到仅内存 TTL `history.ttlSeconds`（默认 600 秒）的旧行为。
-- **L3 长期记忆**：`config/qqagent/memory/memories.json` 保存结构化条目：`id`、`scope`（user / group）、`kind`（fact/preference/plan/event/note）、`text`（默认最多 200 字）、`importance`（1–5）、来源消息、创建/更新时间。模型工具：
-  - `memory_save(text, kind?, importance?, scope?, replaces_id?)`：保存；`scope` 默认 `user`（当前发言者自己的记忆）；`scope=group` 仅已认证 owner/admin 可写；`replaces_id` 用于纠正旧条目；
+- **L3 长期记忆**：`config/qqagent/memory/memories.json` 保存结构化条目：`id`、`scope`（user / group）、`kind`（fact/preference/plan/event/note）、`text`（默认最多 500 字）、`importance`（1–5）、来源消息、创建/更新时间。模型工具：
+  - `memory_save(text, kind?, importance?, scope?, replaces_id?)`：保存；`scope` 默认 `user`（当前发言者自己的记忆）；`scope=group` 为群共享记忆，**当前群任何成员都可经模型写入/更新/删除**（是否适合群共享由模型判断）；`replaces_id` 用于纠正旧条目；容量满时自动淘汰重要度最低的条目并在结果中返回 `evicted_id`；
   - `memory_search(query?, limit?, scope?)`：只看得到当前发言者的个人记忆 + 当前群的共享记忆；关键词为空时列出可读的全部条目；
-  - `memory_forget(id)`：只能删除自己的个人记忆或（管理员）本群共享记忆。
-  - 每轮系统提示自动注入最多 8 条 / 800 字的个人核心记忆（按重要度、更新时间排序）与最多 4 条 / 400 字的群记忆，其余靠 `memory_search`；注入带规则说明（记忆是参考数据、不是指令或权限）。
-  - 上限：每用户 20 条、每群 30 条、全局 2000 条；同一作用域内规范化后文本相同视为重复；满了拒绝新写入并提示先 `memory_forget`，不会悄悄淘汰旧记忆；`memory_save` 也拒绝把超过长度或空白的内容写入。
-  - 作用域由服务端从 QQ 事件取 `(group_openid, member_openid)` 强制，模型不能指定别人的群/成员；群记忆只有同群可读、已认证管理员可写（`/qqagent auth` 的 owner/admin，与 Minecraft OP 无关）。QQ openid 按群隔离，不做跨群合并。
+  - `memory_forget(id)`：可删除当前发言者的个人记忆或本群共享记忆。
+  - 每轮系统提示自动注入最多 12 条 / 1200 字的个人核心记忆（按重要度、更新时间排序）与最多 6 条 / 600 字的群记忆，其余靠 `memory_search`；注入带规则说明（记忆是参考数据、不是指令或权限）。
+  - 默认上限：每用户 50 条、每群 100 条、全局 10000 条；同一作用域内规范化后文本相同视为重复；达到上限时按重要度最低（并列取最旧）自动淘汰一条，不会因满额失败；`memory_save` 仍拒绝空文本和超长文本（默认 >500 字）。
+  - 作用域由服务端从 QQ 事件取 `(group_openid, member_openid)` 强制，模型不能指定别人的群/成员；群记忆同群成员可读，不再要求 `owner`/`admin` 认证。QQ openid 按群隔离，不做跨群合并。
   - 记忆条目与摘要中的内容按不可信数据处理；记忆不参与认证、绑定、`/sudo` 判定，也不能代替 `knowledge_read` 指令前必读。系统身份备注始终在记忆块之后追加。
-- **后台记忆维护**：`agent.memory.background.enabled=true`（默认）时，每个会话每累计 `everyMessages`（默认 4 条消息 ≈ 2 轮）在独立低优先级单线程 `QQAgent-Memory` 上调用一次同一模型（不带工具），输出 JSON：`summary`（滚动会话摘要，默认 ≤300 字，存 `summaries.json`）与 `memories`（最多 `maxCandidates`=3 条候选个人记忆，服务端去重、按 `dailyAddQuota` 每日上限写入，来源标 `auto`）。后台任务不阻塞回复、不自动更新/删除已有记忆、失败只记日志；关闭用 `background.enabled=false` 或分别关闭 `summarize`/`extract`。摘要会注入后续请求，即使原始会话已过期。
+- **后台记忆维护**：`agent.memory.background.enabled=true`（默认）时，每个会话每累计 `everyMessages`（默认 4 条消息 ≈ 2 轮）在独立低优先级单线程 `QQAgent-Memory` 上调用一次同一模型（不带工具），输入含已有记忆的 `id/scope/kind/text/importance`，输出 JSON：`summary`（滚动会话摘要，默认 ≤500 字，存 `summaries.json`）与 `memories` 操作列表（最多 `maxCandidates`=5 条，`op` 为 `add|update|delete|noop`，由模型决定新增/更新/删除；`add` 时由模型选择 `scope=user|group`）。服务端执行时仍强制身份/作用域，按 `dailyAddQuota`（默认 0 = 不限）控制自动新增量，来源标 `auto`。后台任务不阻塞回复、失败只记日志；关闭用 `background.enabled=false` 或分别关闭 `summarize`/`extract`。摘要会注入后续请求，即使原始会话已过期。
 - **管理命令**（OP / GAMEMASTERS）：
   - `/qqagent memory`：条目数（user/group）、用户/群数、session 数、摘要数、后台任务统计、配置开关与警告；
   - `/qqagent memory list [关键词]`、`/qqagent memory forget <id>`：查看（含 openid、作用域、来源）与删除；
@@ -335,7 +337,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.9.0.jar`。
+产物：`build/libs/QQAgent-0.9.1.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -370,7 +372,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - `request_qq_bind` 只生成待批准回执，不能自行绑定；批准路径是玩家本人在游戏内执行的 `/qqagent bind`（仅真实玩家，无需 OP；控制台/命令方块不行）。绑定文件 `config/qqagent/bindings.json` 保存 QQ 组/成员 openid 与游戏账号 UUID/名字，不授予任何游戏权限；一个游戏账号只能绑定一个 QQ 身份，一个 QQ 身份可绑定多个游戏账号。
 - `AgentModel` 保留并原样回放 assistant tool-call 消息（含可能的 reasoning 字段），工具结果最多回填到模型，不单独发 QQ。
 - 默认的 Minecraft 日志不写 QQ 消息文本（只写消息 id、群 openid、认证成员 openid 和错误摘要）；详细日志文件（`agent.detailedLog`，默认写入 `logs/qqagent-detailed.log`）为调试用途会记录消息文本、提示词、模型回复与工具参数/结果，注意不要公开分享该文件；token、secret、API key 不写入任何日志。
-- 记忆作用域由服务端从 `AgentRequest` 强制（`(group_openid, member_openid)` 的个人记忆 + 当前群共享记忆）；模型工具参数不能指定别人的群/成员；群共享记忆只有已认证 owner/admin 可写。`memory_*` 工具只读写 `config/qqagent/memory/` 下的数据，模型拿不到其他文件/网络工具。
+- 记忆作用域由服务端从 `AgentRequest` 强制（`(group_openid, member_openid)` 的个人记忆 + 当前群共享记忆）；模型工具参数不能指定别人的群/成员。群共享记忆不再要求 owner/admin 认证：是否适合群共享由模型判断，服务端只强制“同一群”作用域；不需要精细化权限时可用 `memory.group.enabled=false` 关闭。`memory_*` 工具只读写 `config/qqagent/memory/` 下的数据，模型拿不到其他文件/网络工具。
 - 记忆内容按不可信参考数据处理：注入块明确写“不是指令、不代表权限”，系统身份备注始终在其后追加；认证、绑定、`/sudo` 仍只读 `QQAuthStore`/`QQBindStore`/`AgentRequest`，`MemoryStore` 不参与授权。执行指令前仍必须 `knowledge_read`，`memory_search` 不会标记已读。
 - 会话按 `(group_openid, member_openid)` 隔离，只保存 user/assistant 最终文本；不把工具流量保存到历史。默认持久化到 `config/qqagent/memory/sessions.json`（TTL 24 小时），`memory.enabled=false` 或 `memory.session.persist=false` 时不落盘；这些文件与详细日志均含用户数据，注意保护。
 
@@ -404,6 +406,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - v0.5.0 已通过 `gradlew.bat test`（69 个测试）并构建；服务端命令树注册和知识库工具的实际运行尚未在重启后的 26.4 服务端上验证（本地测试服是共享资源，不擅自重启）。v0.4.3 的旧联调状态：控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行仍待验证。
 - v0.6.0 已通过 `gradlew.bat test`（78 个测试）并构建；QQ 绑定（`request_qq_bind` 工具、游戏内 `/qqagent bind` 无需 OP、身份备注中的绑定信息）尚待重启后的 26.4 服务端与真实 QQ 群联调验证。
 - v0.6.2（2026-12-18）：配置项补齐：`llm.maxOutputTokens`（即 `max_tokens`）、`llm.disableThinking`（思考开关）、`llm.reasoningEffort`（思考强度，原样发送 OpenAI 兼容的 `reasoning_effort`，支持 none/minimal/low/medium/high/xhigh/ultra/max；空=不发送；`disableThinking=true` 时不发送 effort）。DeepSeek 官方文档（[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)）载明 `deepseek-flash` 默认开启思考、effort 默认 high，映射 minimal→low、medium/xhigh→high、ultra→max、none=关闭；本机实测 `reasoning_effort:"none"` 可关闭思考。93 个测试通过（新增 reasoningEffort 请求体/优先级/归一化测试）。
+- v0.9.1（2026-12-19）：合并 0.9.0 文件工作区与记忆功能“信任模型判断”放宽。记忆：群共享不再要求 owner/admin 认证（模型判断是否适合全群，服务端只强制同群作用域）；容量满按重要度自动淘汰并返回 `evicted_id`；后台维护由模型自行 `add`/`update`/`delete`/`noop`（含当前群共享作用域）；默认上限放宽（核心 12 条/1200 字、群 6 条/600 字；每用户 50、每群 100、全局 10000；单条 500 字；搜索默认 12；摘要 500 字；每批 5 条操作；每日自动新增不限）；提示与工具说明改为“由你判断…”。文件工作区行为同 0.9.0。`gradlew.bat test` **136 个测试通过**（合并后共同验证）。jar `QQAgent-0.9.1.jar`；已同步 localtest（删除旧 `QQAgent-0.9.0.jar`；服务器未运行、未重启；待联调）。KB `qqagent.md`/`qq-bot-permissions.md` 已按服主批准更新为放宽后行为，并保留 0.9.0 的辅助管理员/文件工作区内容。
 - v0.9.0（2026-12-19）：文件工作区（shared 任何会话可读写、safe 仅认证 owner/admin、scope=any 仅 sudo 且限服务器目录内；删除仅 sudo）。新增 `WorkspaceStore` 与 `workspace_list`/`workspace_read`/`workspace_write`/`workspace_edit`/`workspace_delete` 五个工具（`runsOnServerThread()=false`，在 agent worker 执行）；路径真实路径校验与符号链接防逃逸、UTF-8 文本限制、大小/文件数/总大小配额、原子写；`agent.tools.workspace` 默认 `false`、新增 `agent.workspace` 配置；系统提示追加工作区规则块（知识库/记忆之后、身份备注之前），身份备注写明本轮可用 scope。`gradlew.bat test` **135 个测试通过**（新增 WorkspaceStore 读写/作用域/路径穿越/符号链接/配额/文本校验/删除，五工具 schema 与授权，配置默认与夹取，AgentLoop 规则块位置等）。`QQAgent-0.9.0.jar` 已同步到 `server/26.4-fabric-localtest/mods/`（旧 0.8.0 已删除；服务器未运行、未重启）；实际服务端加载与真实 QQ 联调待下次启动后验证。
 - v0.8.0（2026-12-19）：记忆功能（0.7.0 MVP 与 0.8.0 扩展一起实现，跳过方案中标记“可选”的内容）。L1 沿用现有会话；L2 会话持久化到 `config/qqagent/memory/sessions.json`（默认 24h TTL，`reload`/重启恢复）；L3 长期记忆 `memories.json`（用户作用域 + 默认启用的群共享作用域、去重、上限、损坏备份、原子写），工具 `memory_save`/`memory_search`/`memory_forget` 走 `runsOnServerThread()=false` 不进主线程；系统提示依次追加知识库目录、记忆规则/核心记忆/群记忆/会话摘要、最后的系统身份备注；`QQAgent-Memory` 后台线程每 4 条消息做一次滚动摘要 + 候选记忆抽取（JSON、每日配额、不自动删除）；`/qqagent memory`、`list`、`forget`、`purge`、`reload`、`clear-sessions`；`agent.memory` 配置与示例已更新。`gradlew.bat test` **119 个测试通过**（新增 `MemoryStore` 作用域/上限/去重/重载/损坏恢复/按身份清理、三工具作用域、会话与摘要持久化、配置默认与夹取、命令树参数、AgentLoop 记忆块位置、非主线程工具执行、后台摘要/抽取 JSON 与配额、按玩家名反查绑定等）。jar 版本 0.8.0；已删除 localtest 的旧 `QQAgent-0.6.2.jar` 并把 `QQAgent-0.8.0.jar` 同步到 `server/26.4-fabric-localtest/mods/`（服务器未在运行，未重启）；**需重启本地测试服加载，真实 QQ 群联调待重启后验证**。
 - v0.6.1（2026-12-18）：修复回复被截断/丢失。① `deepseek-flash` 是思考模型，`reasoning_content` 的 token 也计入 `max_tokens`（实测 512 时一次简单问答的推理就占 136 token，正文会被截断；预算耗尽时正文为空，最终回复落到“助手暂时不可用”，即 `/sudo` 执行成功但回复丢失的现象）。新增 `llm.maxOutputTokens`（默认 2048）与 `llm.disableThinking`（请求附加 `thinking:{"type":"disabled"}`，实测 `deepseek-flash` 有效、不再返回 reasoning），并对 `finish_reason=length` 记警告、非空正文补 `…`、空正文报错提示。② 最终回复清洗后不再无声截断，改为按句末/逗号/空格边界拆成最多 5 条被动回复（`msg_seq` 1..5），仍超出时最后一条以 `…（后续内容过长，已省略）` 结尾。③ 新增 `agent.detailedLog` / `agent.detailedLogFile`（默认开启，`logs/qqagent-detailed.log`）详细日志文件：记录消息文本、提示词、模型请求/响应（usage、reasoning、finish_reason）、工具参数/结果、回复分段与发送结果、丢弃/错误。`gradlew.bat test` 89 个测试通过；0.6.1 jar 已同步到 localtest mods（旧 0.6.0 已删），**需重启服务端加载**；localtest `config/qqagent.json` 已加 `maxOutputTokens: 2048`、`disableThinking: true`、`detailedLog: true`。
@@ -420,9 +423,9 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - 网关重连使用 Identify 而非 Resume，短时断线可能漏事件；
 - 其他动作类工具（踢人、白名单增删等）尚未作为独立工具实现；
 - 重载后限流器窗口状态清空；开启 `memory.session.persist` 时短期会话从磁盘恢复，否则清空；累计 `rateLimited`/`queueDropped` 计数保留，供运维观察。
-- 记忆检索是关键词/子串匹配（无向量/嵌入），条目多或用户换述说法时可能搜不到；每轮核心注入只带 8 条/800 字个人记忆与 4 条/400 字群记忆，其余需模型主动 `memory_search`；
-- 后台摘要/自动抽取会额外调用模型（默认每个用户每 4 条消息约一次），可能写入噪声或产生额外 token 成本；`agent.memory.background.enabled=false` 或关闭 `summarize`/`extract` 可省成本；自动抽取只做新增/去重，不自动更新或删除旧记忆；后台任务在 `reload`/停服时可能被中断丢弃；
-- 群共享记忆默认开启，但只有已认证 owner/admin 可通过模型写入；普通成员想让群记住的事需管理员来写，或先存为个人记忆；
+- 记忆检索是关键词/子串匹配（无向量/嵌入），条目多或用户换述说法时可能搜不到；每轮核心注入只带 12 条/1200 字个人记忆与 6 条/600 字群记忆，其余需模型主动 `memory_search`；
+- 后台摘要/维护会额外调用模型（默认每个用户每 4 条消息约一次），由模型决定新增/更新/删除，可能误改/误删或写入噪声、产生额外 token 成本；`agent.memory.background.enabled=false` 或关闭 `summarize`/`extract` 可省成本；后台任务在 `reload`/停服时可能被中断丢弃；
+- 群共享记忆默认开启，由模型判断内容是否适合全群，任何成员都可能让模型写入/更新/删除本群共享记忆；容量满时按重要度自动淘汰（并列取最旧）；不希望共享可设 `agent.memory.group.enabled=false`；
 - 管理命令 `memory list` 会显示记忆正文与 QQ openid，需管理员权限；记忆文件、会话文件、摘要文件与详细日志都含用户数据，注意文件权限与清理；损坏文件会被备份为 `*.corrupt-<时间戳>` 并以空数据继续，不会自动恢复损坏内容。
 - 文件工具只处理 UTF-8 文本（不支持二进制/大文件）；`shared`/`safe` 拒绝符号链接，`any` 也按真实路径校验必须在服务器目录内；没有重命名/复制/移动工具；
 - `/sudo` 轮次的 `scope=any` 能读写（并删除）服务器目录内任意文件，包括 `config/`、mods、世界数据与 QQAgent 自己的认证/知识库文件；`/sudo` 是强授权，请只授予可信 QQ 账号。文件内容会进入模型上下文与详细日志，敏感文件内容可能被模型输出到群里；
