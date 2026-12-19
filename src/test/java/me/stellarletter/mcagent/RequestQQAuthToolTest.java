@@ -22,6 +22,9 @@ class RequestQQAuthToolTest {
         AgentRequest request = new AgentRequest("message-1", "group-1", "member-1", "小明", "帮我认证");
 
         assertEquals("request_qq_auth", tool.spec().name());
+        assertTrue(tool.availableFor(request));
+        assertFalse(tool.availableFor(new AgentRequest("message-2", AgentRequest.GAME_GROUP_ID,
+                "00000000-0000-0000-0000-00000000000a", "Steve", "帮我认证")));
         JsonObject first = tool.invoke(new JsonObject(), new ToolContext(null, request));
         assertFalse(first.get("authenticated").getAsBoolean());
         String receipt = first.get("receipt").getAsString();

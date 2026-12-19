@@ -396,3 +396,13 @@ v0.2 的安全性依赖“工具面小”：
 - **主动轮次**：`AgentRequest.proactive=true`、`sudo=false`；系统提示追加【主动激活】规则块；模型只有调用 `send_group_message`（`availableFor` 仅主动轮、`runsOnServerThread()=false`）才发送，最终文字不发送；只有实际发出文本才写会话历史与后台记忆维护。工具目标群取自请求，模型只提供 `text`。
 - **主动消息**：`QQApiClient.sendGroupMessage(group, part, null, 0)` 不带 `msg_id`；`ProactiveMessageLimiter` 本地限制 Bot 30/分（可配至 60）、单群 20/分、单群 1000/日，每日计数持久化到 `config/mcagent/proactive-state.json`；`40034100`/`40034105` 记录并回传模型，不回退被动回复。
 - **平台前提**：群主需在 QQ 客户端为机器人开启「接收群内全部消息」「主动在群聊内发言」；mod 开关只是行为控制。详见 `docs/group-messages.md`。
+
+## 20. v0.12.0 增补：游戏内聊天接入
+
+- **入口**：`MCAgentMod` 注册 Fabric `ServerMessageEvents.CHAT_MESSAGE`，只接收 `ChatType.CHAT` 公共聊天；回调把玩家 UUID、名字与 `signedContent()` 交给 `MCAgentServer.onGameChat`，只入队到低优先级单线程 `MCAgent-GameChat`，不占用 Minecraft 主线程。
+- **称呼统一**：顶层 `botNames`（默认 `["MCAgent"]`）同时用于 QQ 全量消息判断、游戏内 @ 识别和游戏全量消息判断；旧的 `groupMessages.activation.names` 移除。`GameChatService.stripBotMention` 忽略大小写、优先匹配长名字、名字后不允许紧跟 ASCII 字母/数字/下划线，去掉所有匹配的 `@名字`；命中即直接轮，否则作为游戏全量消息处理。
+- **游戏全量消息与主动轮**：`gameChat.enabled` 默认 `true`；非 @ 消息写入 `config/mcagent/game-messages/`（`GroupMessageStore` 独立目录，伪群 `mcagent:game-chat`），由独立 `MCAgent-GameMessages` 的 `GroupActivationService`（game 模式）按 `groupMessages.activation.enabled`/`batchSeconds`/`cooldownSeconds` 与 `botNames` 判断。命中后经 `RateLimiter`（游戏分组）与 worker 队列执行 `proactive=true`、`sudo=false` 的主动轮，只有 `send_game_message` 可见/可用（`ProactiveSendTool` 按 `AgentRequest.isGame()` 互斥）；失败不向游戏内发兜底消息。
+- **会话与工具**：游戏轮次的 `groupOpenId` 为 `AgentRequest.GAME_GROUP_ID`、`memberOpenId` 为玩家 UUID，会话/长期记忆/群共享记忆与 QQ 群隔离；`AgentLoop` 追加游戏内渠道规则与游戏版主动规则，身份备注改述为“游戏内玩家”及绑定 QQ 认证角色；游戏轮次隐藏 `request_qq_auth`/`request_qq_bind`。
+- **/sudo**：新增仅真实玩家可用的根命令 `/sudo <内容>`（`PLAYER_ONLY` + `StringArgument.greedyString()`），并保留 `@名字 /sudo ...` 聊天写法。服务端判定链为游戏 UUID → `bindings.json` → `(group, member)` → `auth.json` 的 `owner`/`admin`；OP 本身不授权；未绑定/未认证不进入模型。主动轮永不解析 `/sudo`。
+- **回复与线程**：`AgentCore` 的 `ReplySender` 按渠道路由；游戏渠道通过 `server.executeIfPossible` 在主线程调用 `PlayerList.broadcastSystemMessage("[MCAgent] ...", false)` 广播（仍用 `TextSanitizer` 清洗、按 `maxReplyCodePoints` 最多 5 段，不转发 QQ）。`MCAgent-GameChat` 负责入口/识别/限流，`MCAgent-GameMessages` 负责落盘/判断，`MCAgent-Worker` 负责 Agent/工具。
+- **数据与配置**：`config/mcagent/game-messages/` 含玩家名、UUID、聊天文本，属运行数据；`/mcagent status` 增加 `gameChat=...`、`gameChat received/direct/full/rateLimited/queueDropped` 与 `gameActivation=...` 统计。详见 [game-chat.md](game-chat.md)。

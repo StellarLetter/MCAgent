@@ -5,6 +5,7 @@
   "tokenBase": "https://bots.qq.com",
   "apiBase": "https://api.sgroup.qq.com",
   "allowedGroupOpenIds": [],
+  "botNames": ["MCAgent"],
   "llm": {
     "baseUrl": "https://api.deepseek.com",
     "apiKey": "<MODEL_API_KEY>",
@@ -119,12 +120,14 @@
       "maxTotalBytes": 2097152
     }
   },
+  "gameChat": {
+    "enabled": true
+  },
   "groupMessages": {
     "enabled": false,
     "maxMessages": 500,
     "activation": {
       "enabled": false,
-      "names": ["MCAgent"],
       "batchSeconds": 10,
       "cooldownSeconds": 30,
       "botPerMinute": 30,

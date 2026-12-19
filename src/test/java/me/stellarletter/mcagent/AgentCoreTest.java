@@ -192,6 +192,68 @@ class AgentCoreTest {
         assertFalse(user.get("content").getAsString().contains("/sudo"));
     }
 
+    @Test
+    void gameAccountWithoutAuthenticatedBindingIsDeniedSudoBeforeTheModel() {
+        AtomicBoolean modelCalled = new AtomicBoolean();
+        AtomicReference<String> sent = new AtomicReference<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            modelCalled.set(true);
+            return finalTurn("不应该调用模型");
+        }, null, (group, content, messageId, seq) -> sent.set(content), (group, member) -> null);
+
+        core.handle(new GroupAtMessage("game-sudo", AgentRequest.GAME_GROUP_ID,
+                "00000000-0000-0000-0000-00000000000a", "Steve", "/sudo say hi"));
+
+        assertFalse(modelCalled.get());
+        assertTrue(sent.get().contains("游戏账号还没有绑定已认证的服主/管理员 QQ 账号"));
+    }
+
+    @Test
+    void gameRoundUsesGameChannelNoteAndBoundRoleForSudo() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> QQAuthRole.OWNER);
+
+        core.handle(new GroupAtMessage("game-sudo", AgentRequest.GAME_GROUP_ID,
+                "00000000-0000-0000-0000-00000000000a", "Steve", "/sudo 把时间设为白天"));
+
+        assertEquals(1, requests.size());
+        List<JsonObject> messages = requests.get(0);
+        String system = messages.stream().filter(message -> "system".equals(message.get("role").getAsString()))
+                .map(message -> message.get("content").getAsString())
+                .findFirst().orElse("");
+        assertTrue(system.contains("【游戏内聊天】"));
+        assertTrue(system.contains("当前发言者是游戏内玩家「Steve」"));
+        assertTrue(system.contains("该游戏账号绑定的 QQ 身份已通过服务端控制台认证为服主"));
+        assertTrue(system.contains("本轮 sudo 授权=已使用"));
+        assertFalse(system.contains("当前 QQ 发言者"));
+        JsonObject user = messages.get(messages.size() - 1);
+        assertEquals("user", user.get("role").getAsString());
+        assertTrue(user.get("content").getAsString().contains("把时间设为白天"));
+        assertFalse(user.get("content").getAsString().contains("/sudo"));
+    }
+
+    @Test
+    void gameRoundWithoutBindingSaysNotBoundInsteadOfNotAuthenticatedAsQQ() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null, (group, member) -> List.of());
+
+        core.handle(new GroupAtMessage("game-1", AgentRequest.GAME_GROUP_ID,
+                "00000000-0000-0000-0000-00000000000a", "Steve", "你好"));
+
+        String system = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(system.contains("该游戏账号未绑定已认证的服主/管理员 QQ 账号"));
+        assertTrue(system.contains("该游戏账号未绑定 QQ 身份"));
+        assertTrue(system.contains("【游戏内聊天】"));
+    }
+
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender) {
         return core(model, invoker, sender, (group, member) -> null);
     }

@@ -2,6 +2,7 @@ package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,6 +59,9 @@ class QQBindStoreTest {
 
         assertEquals(1, store.bindingsForPlayer("steve").size());
         assertEquals("member-1", store.bindingsForPlayer("Steve").get(0).memberOpenId());
+        assertEquals("group-1", store.bindingForPlayer(PLAYER_A).groupOpenId());
+        assertEquals("member-1", store.bindingForPlayer(PLAYER_A).memberOpenId());
+        assertNull(store.bindingForPlayer(PLAYER_B));
         assertTrue(store.bindingsForPlayer("Alex").isEmpty());
     }
 

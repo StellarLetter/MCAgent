@@ -31,9 +31,17 @@ public final class MCAgentConfig {
     public String apiBase = "https://api.sgroup.qq.com";
     /** Empty means "accept any group" (useful for first discovery); set this after validation. */
     public List<String> allowedGroupOpenIds = new ArrayList<>();
+    /** Bot names used both for QQ full-message mention judging and in-game @ mentions. */
+    public List<String> botNames = new ArrayList<>(List.of("MCAgent"));
     public Llm llm = new Llm();
     public Agent agent = new Agent();
     public GroupMessages groupMessages = new GroupMessages();
+    /** In-game chat integration; on by default. */
+    public GameChat gameChat = new GameChat();
+
+    public static final class GameChat {
+        public boolean enabled = true;
+    }
 
     /**
      * Full-group message capture and proactive activation. Platform-side, the
@@ -51,8 +59,6 @@ public final class MCAgentConfig {
         /** LLM-judged mention of the bot in full-group messages, then one proactive round. */
         public static final class Activation {
             public boolean enabled = false;
-            /** Bot names/aliases the judge treats as "mentioning the bot". */
-            public List<String> names = new ArrayList<>(List.of("MCAgent"));
             /** Messages are judged in batches once per this many seconds. */
             public int batchSeconds = 10;
             /** Minimum interval between two proactive activations in the same group. */
@@ -339,6 +345,10 @@ public final class MCAgentConfig {
         agent.rateLimit.perGroupPerMinute = clamp(agent.rateLimit.perGroupPerMinute, 1, 120);
 
         applyGroupMessageDefaults();
+        applyBotNameDefaults();
+        if (gameChat == null) {
+            gameChat = new GameChat();
+        }
 
         List<String> groups = new ArrayList<>();
         if (allowedGroupOpenIds != null) {
@@ -365,9 +375,12 @@ public final class MCAgentConfig {
         activation.botPerMinute = clamp(activation.botPerMinute, 1, 60);
         activation.groupPerMinute = clamp(activation.groupPerMinute, 1, 20);
         activation.groupPerDay = clamp(activation.groupPerDay, 1, 1000);
+    }
+
+    private void applyBotNameDefaults() {
         List<String> names = new ArrayList<>();
-        if (activation.names != null) {
-            for (String name : activation.names) {
+        if (botNames != null) {
+            for (String name : botNames) {
                 if (name == null) {
                     continue;
                 }
@@ -380,7 +393,7 @@ public final class MCAgentConfig {
         if (names.isEmpty()) {
             names.add("MCAgent");
         }
-        activation.names = names;
+        botNames = names;
     }
 
     private static void applyMemoryDefaults(Memory memory) {

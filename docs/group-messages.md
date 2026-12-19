@@ -35,7 +35,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 
 1. 新消息在 `MCAgent-GroupMessages` 线程上写入存储，并按群放入缓冲；
 2. 每 `batchSeconds`（默认 10 秒）对每个有新消息的群做一次判断；没有新消息时不调用模型，窗口内最多判断 50 条新消息（超出时最旧的只保存不判断，记 `full-message-overflow` 日志）；
-3. 判断请求使用同一套 `llm` 配置（共享 API key 与模型），不带工具，输入是机器人称呼 `activation.names`（默认 `["MCAgent"]`）+ 最近 12 条上下文（`new=false`）+ 本批新消息（`new=true`）。提示明确要求不要把 `<@...>` 当作机器人（@ 机器人由 `GROUP_AT_MESSAGE_CREATE` 单独处理）、讨论机器人话题不算、拿不准不算，只输出 `{"ids":["..."]}`；
+3. 判断请求使用同一套 `llm` 配置（共享 API key 与模型），不带工具，输入是机器人称呼（顶层 `botNames`，默认 `["MCAgent"]`）+ 最近 12 条上下文（`new=false`）+ 本批新消息（`new=true`）。提示明确要求不要把 `<@...>` 当作机器人（@ 机器人由 `GROUP_AT_MESSAGE_CREATE` 单独处理）、讨论机器人话题不算、拿不准不算，只输出 `{"ids":["..."]}`；
 4. 模型失败或输出无法解析时不激活任何消息，只记 `judgeFailures` 与详细日志；
 5. 已经通过 `GROUP_AT_MESSAGE_CREATE` 到达的消息 id 不参与激活（@ 消息仍走原流程并被动回复，即使网关两种事件都推送，也不会触发两轮）；
 6. 命中的消息按顺序检查：同一消息不重复激活、同群 `cooldownSeconds`（默认 30 秒）、服务端群白名单、现有 `RateLimiter`（与 @ 消息共用冷却/每分钟限额）、`MCAgent-Worker` 队列容量；全部通过后投递一个主动轮次。
@@ -67,7 +67,6 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
   "maxMessages": 500,
   "activation": {
     "enabled": false,
-    "names": ["MCAgent"],
     "batchSeconds": 10,
     "cooldownSeconds": 30,
     "botPerMinute": 30,
@@ -79,7 +78,8 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 
 - 旧配置缺少 `groupMessages` 时按默认值补齐（全关）；`/mcagent reload` 生效，重载会重建存储/激活服务并丢弃未判断的缓冲（消息本身已保存）；
 - 数值超范围会被夹取：`maxMessages` 20–10000、`batchSeconds` 3–120、`cooldownSeconds` 0–600、`botPerMinute` 1–60、`groupPerMinute` 1–20、`groupPerDay` 1–1000；
-- `names` 去空、去重、最多 10 个（每个截到 40 字符），全部为空时回退为 `["MCAgent"]`；请改成机器人在群里的实际昵称/常用称呼。
+- 机器人称呼统一由顶层 `botNames` 配置（去空、去重、最多 10 个，每个截到 40 字符，全部为空时回退为 `["MCAgent"]`）；0.12.0 起旧的 `activation.names` 已移除，QQ 判断器与游戏内 @ 使用同一份 `botNames`。
+- 0.12.0 起游戏内非 @ 消息也使用 `activation.enabled`、`batchSeconds`、`cooldownSeconds`、主动额度与 `maxMessages`，其存储目录为 `config/mcagent/game-messages/`；详情见 [game-chat.md](game-chat.md)。
 
 ## 7. 线程与状态
 

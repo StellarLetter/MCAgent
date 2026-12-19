@@ -68,8 +68,12 @@ public final class AgentCore {
         if (hasSudoPrefix(input)) {
             if (role == null) {
                 // Do not let an unauthenticated message reach the model with a sudo-looking prefix.
-                DetailedLog.event("reject", "message=" + message.id() + " unauthenticated /sudo");
-                send(message, "你的 QQ 账号还没有通过服务器控制台认证，不能使用 /sudo。");
+                boolean game = AgentRequest.GAME_GROUP_ID.equals(message.groupOpenId());
+                DetailedLog.event("reject", "message=" + message.id()
+                        + " unauthenticated /sudo" + (game ? " source=game" : ""));
+                send(message, game
+                        ? "你的游戏账号还没有绑定已认证的服主/管理员 QQ 账号，不能使用 /sudo。"
+                        : "你的 QQ 账号还没有通过服务器控制台认证，不能使用 /sudo。");
                 return;
             }
             String rest = input.substring(5).trim();

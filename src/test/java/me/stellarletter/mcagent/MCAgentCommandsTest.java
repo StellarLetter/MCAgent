@@ -39,6 +39,16 @@ class MCAgentCommandsTest {
     }
 
     @Test
+    void sudoCommandIsPlayerOnlyAndUsesASerializableArgument() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        MCAgentCommands.register(dispatcher);
+        CommandNode<CommandSourceStack> sudo = dispatcher.getRoot().getChild("sudo");
+        assertTrue(sudo != null);
+        assertTrue(sudo.getRequirement().getClass().getName().endsWith("FabricPermissionCommandCheck"));
+        assertSerializableArgument(sudo.getChild("request"));
+    }
+
+    @Test
     void bindRequirementUsesFabricRecognizedPredicateAndSerializableArguments() {
         assertTrue(MCAgentCommands.PLAYER_ONLY.getClass().getName()
                 .endsWith("FabricPermissionCommandCheck"));

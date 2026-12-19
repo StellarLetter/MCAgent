@@ -15,12 +15,14 @@ import com.google.gson.JsonObject;
  */
 public final class ProactiveSendTool implements AgentTool {
     public static final String NAME = "send_group_message";
+    public static final String GAME_NAME = "send_game_message";
     public static final int MAX_PARTS = 5;
 
     private final ReplySender sender;
     private final ProactiveMessageLimiter limiter;
     private final int maxReplyCodePoints;
     private final BooleanSupplier stillActive;
+    private final boolean game;
 
     public ProactiveSendTool(ReplySender sender, ProactiveMessageLimiter limiter, int maxReplyCodePoints) {
         this(sender, limiter, maxReplyCodePoints, () -> true);
@@ -28,10 +30,20 @@ public final class ProactiveSendTool implements AgentTool {
 
     public ProactiveSendTool(ReplySender sender, ProactiveMessageLimiter limiter, int maxReplyCodePoints,
                              BooleanSupplier stillActive) {
+        this(sender, limiter, maxReplyCodePoints, stillActive, false);
+    }
+
+    public ProactiveSendTool(ReplySender sender, ProactiveMessageLimiter limiter, int maxReplyCodePoints,
+                             BooleanSupplier stillActive, boolean game) {
         this.sender = sender;
         this.limiter = limiter;
         this.maxReplyCodePoints = maxReplyCodePoints;
         this.stillActive = stillActive == null ? () -> true : stillActive;
+        this.game = game;
+    }
+
+    public static boolean isSendTool(String name) {
+        return NAME.equals(name) || GAME_NAME.equals(name);
     }
 
     @Override
@@ -41,13 +53,25 @@ public final class ProactiveSendTool implements AgentTool {
         JsonObject properties = new JsonObject();
         JsonObject text = new JsonObject();
         text.addProperty("type", "string");
-        text.addProperty("description", "要发送到当前群的消息文本，支持 QQ Markdown；需要分条时用单独一行 --- 分隔；会自动清洗并按长度分段");
+        text.addProperty("description", game
+                ? "要发送到当前游戏内聊天的消息文本（纯文本，游戏内不渲染 Markdown）；会自动清洗并按长度分段"
+                : "要发送到当前群的消息文本，支持 QQ Markdown；需要分条时用单独一行 --- 分隔；会自动清洗并按长度分段");
         properties.add("text", text);
         schema.add("properties", properties);
         JsonArray required = new JsonArray();
         required.add("text");
         schema.add("required", required);
         schema.addProperty("additionalProperties", false);
+        if (game) {
+            return new ToolSpec(GAME_NAME,
+                    "在当前游戏内聊天频道主动发送一条消息。"
+                            + "只在游戏内聊天主动激活轮次可用：本轮是系统判断游戏内非 @ 消息提到你后发起的，"
+                            + "如果确实需要对这条消息发言，调用本工具发送；不需要发言就不要调用。"
+                            + "本轮最终回复文字不会发给游戏内聊天。"
+                            + "游戏内不渲染 Markdown，请用纯文本，不要使用 --- 分条标记；"
+                            + "text 会按配置长度自动分成最多 " + MAX_PARTS + " 段。",
+                    schema, false);
+        }
         return new ToolSpec(NAME,
                 "在当前群主动发送一条消息（QQ 主动消息，不带 msg_id，受平台频率与每日额度限制）。"
                         + "只在主动激活轮次可用：本轮是系统判断群消息提到你后发起的，如果确实需要对这条消息发言，"
@@ -64,14 +88,14 @@ public final class ProactiveSendTool implements AgentTool {
 
     @Override
     public boolean availableFor(AgentRequest request) {
-        return request != null && request.proactive();
+        return request != null && request.proactive() && request.isGame() == game;
     }
 
     @Override
     public JsonObject invoke(JsonObject args, ToolContext context) {
         AgentRequest request = context == null ? null : context.request();
-        if (request == null || !request.proactive()) {
-            return error("send_group_message is only available in a proactive activation round");
+        if (request == null || !request.proactive() || request.isGame() != game) {
+            return error(spec().name() + " is not available in this round");
         }
         if (!stillActive.getAsBoolean()) {
             return error("runtime is stopping");

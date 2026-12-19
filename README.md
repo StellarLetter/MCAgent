@@ -1,17 +1,19 @@
 # MCAgent
 
-Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
+Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 > 记忆功能：[docs/memory.md](docs/memory.md)
 > 文件工作区（0.9.0 已实现）：[docs/workspace.md](docs/workspace.md)
 > 群全量消息与主动激活（0.10.0 已实现）：[docs/group-messages.md](docs/group-messages.md)
+> 游戏内聊天接入（0.12.0 已实现）：[docs/game-chat.md](docs/game-chat.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
-## 当前版本（0.11.0）
+## 当前版本（0.12.0）
 
-- 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；
-- **群全量消息与主动激活（0.10.0）**：`groupMessages.enabled=true` 时把群全量消息按群滚动保存到 `config/mcagent/group-messages/<group_openid>.jsonl`（每群最多 `maxMessages` 条，默认 500）；`groupMessages.activation.enabled=true` 时每 `batchSeconds`（默认 10 秒）用大模型批量判断新消息是否提到机器人（称呼配置 `activation.names`），命中后发起一轮主动激活。主动激活轮次**不继承 `/sudo`**，最终文字不会发到群里：只有模型调用 `send_group_message` 工具才真正发送 QQ 主动消息（不带 `msg_id`，受 Bot 30/分、群 20/分、群 1000/日本地额度限制），不调用就保持安静；平台前提是群主在 QQ 里开启「接收群内全部消息」和「主动在群聊内发言」，详见 [docs/group-messages.md](docs/group-messages.md)；
+- 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
+- **游戏内聊天接入（0.12.0）**：顶层 `botNames` 统一配置机器人称呼（默认 `["MCAgent"]`）；`gameChat.enabled` 默认开启。游戏内 `@名字` 等同 QQ @（直接轮，回复广播到游戏内 `[MCAgent] ...`）；非 @ 消息等同群全量消息（存 `config/mcagent/game-messages/`，按 `groupMessages.activation.enabled` 批量判断是否提到机器人，命中后主动激活；主动轮只有模型调用 `send_game_message` 才发言）；游戏内不转发 QQ 群、QQ 不转发游戏内；`/sudo` 游戏命令和 `@名字 /sudo ...` 仅限绑定到已认证 owner/admin QQ 账号的游戏账号（OP 本身不授权）；详见 [docs/game-chat.md](docs/game-chat.md)；
+- **群全量消息与主动激活（0.10.0）**：`groupMessages.enabled=true` 时把群全量消息按群滚动保存到 `config/mcagent/group-messages/<group_openid>.jsonl`（每群最多 `maxMessages` 条，默认 500）；`groupMessages.activation.enabled=true` 时每 `batchSeconds`（默认 10 秒）用大模型批量判断新消息是否提到机器人（称呼统一使用顶层 `botNames`），命中后发起一轮主动激活。主动激活轮次**不继承 `/sudo`**，最终文字不会发到群里：只有模型调用 `send_group_message` 工具才真正发送 QQ 主动消息（不带 `msg_id`，受 Bot 30/分、群 20/分、群 1000/日本地额度限制），不调用就保持安静；平台前提是群主在 QQ 里开启「接收群内全部消息」和「主动在群聊内发言」，详见 [docs/group-messages.md](docs/group-messages.md)；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
 - 只读工具：
   - `get_server_status`：在线人数、最大人数、TPS、MSPT、运行时长；
@@ -19,7 +21,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **`execute_game_command`**：执行 `config/mcagent.json` 中 `agent.gameCommands.commands` 白名单里的 Minecraft 指令；工具默认不启用，且不能执行白名单外的命令；
 - **QQ 自助认证**：用户 @ 机器人明确请求认证时，`request_qq_auth` 生成回执号；只有服务端控制台/RCON 执行 `/mcagent auth <回执号> [owner|admin]` 才生效，与游戏内玩家/OP 身份独立；
 - **QQ 绑定游戏账号**：用户 @ 机器人明确请求绑定时，`request_qq_bind` 生成回执号；由需要绑定的玩家**本人在游戏内**执行 `/mcagent bind <回执号>`（普通玩家即可，无需 OP）完成绑定，每个 QQ 可绑多个游戏账号、每个游戏账号只能绑一个 QQ；绑定只关联身份，不授予 OP/sudo 或任何游戏权限；
-- **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令，并使用文件工具的 `scope=any`（服务器目录内任意文件）与 `workspace_delete`；未认证用户会被直接拒绝；
+- **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令，并使用文件工具的 `scope=any`（服务器目录内任意文件）与 `workspace_delete`；未认证用户会被直接拒绝；游戏内可用 `/sudo <内容>` 命令或 `@机器人名 /sudo <内容>`，只有游戏账号绑定到的 QQ 身份为已认证 `owner`/`admin` 时才有效（OP 本身不授权）；
 - **文件工作区（0.9.0）**：`workspace_list` / `workspace_read` / `workspace_write` / `workspace_edit` / `workspace_delete` 五个工具。`scope=shared`（`config/mcagent/workspace/shared/`）任何 QQ 会话可读写，内容来自群友、默认不可信；`scope=safe`（`config/mcagent/workspace/safe/`）仅服务端认证的 QQ owner/admin 可读写；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 可用；删除仅 `/sudo` 可用。文本 UTF-8、大小与配额限制、拒绝路径穿越与符号链接逃逸；详见 [docs/workspace.md](docs/workspace.md)。
 - **渐进式披露知识库**：`config/mcagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/mcagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/mcagent/system-prompt.txt`、`config/mcagent/user-message.txt`；修改后 `/mcagent reload` 生效；
@@ -38,7 +40,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 ## 非目标
 
-没有实现：C2C 私聊、按游戏事件主动播报（玩家进服/聊天等）、游戏聊天桥接、媒体收发、未认证用户的任意 console 命令/Shell、多 agent、DSH/外部 Agent 依赖。（0.10.0 已实现群全量消息保存与由群消息提到机器人触发的主动激活/主动消息，见上文。）记忆方面没有实现：向量数据库/语义检索（`memory_search` 是子串/关键词匹配）、时序记忆版本或归档、群记忆的“提议-审批”队列、跨群身份合并（QQ openid 按群隔离）；仅实现了 0.8.0 方案中非可选的会话摘要与后台自动抽取。普通请求只能执行配置中列出的命令模板；白名单外命令必须由已认证用户显式使用 `/sudo` 且经服务端记录为本轮授权。
+没有实现：C2C 私聊、按游戏事件主动播报（玩家进服/死亡等；游戏内聊天轮次已由 0.12.0 接入，见上文）、媒体收发、未认证用户的任意 console 命令/Shell、多 agent、DSH/外部 Agent 依赖。（0.10.0 已实现群全量消息保存与由群消息提到机器人触发的主动激活/主动消息；0.12.0 已将游戏内公共聊天接入，见上文和 [docs/game-chat.md](docs/game-chat.md)。）记忆方面没有实现：向量数据库/语义检索（`memory_search` 是子串/关键词匹配）、时序记忆版本或归档、群记忆的“提议-审批”队列、跨群身份合并（QQ openid 按群隔离）；仅实现了 0.8.0 方案中非可选的会话摘要与后台自动抽取。普通请求只能执行配置中列出的命令模板；白名单外命令必须由已认证用户（或绑定到已认证 owner/admin 的游戏账号）显式使用 `/sudo` 且经服务端记录为本轮授权。
 
 ## 前置条件
 
@@ -63,6 +65,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
   "tokenBase": "https://bots.qq.com",
   "apiBase": "https://api.sgroup.qq.com",
   "allowedGroupOpenIds": [],
+  "botNames": ["MCAgent"],
   "llm": {
     "baseUrl": "https://api.deepseek.com",
     "apiKey": "<MODEL_API_KEY>",
@@ -165,12 +168,14 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
       "maxTotalBytes": 2097152
     }
   },
+  "gameChat": {
+    "enabled": true
+  },
   "groupMessages": {
     "enabled": false,
     "maxMessages": 500,
     "activation": {
       "enabled": false,
-      "names": ["MCAgent"],
       "batchSeconds": 10,
       "cooldownSeconds": 30,
       "botPerMinute": 30,
@@ -196,11 +201,13 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。`agent.maxSteps` 默认 4，允许 1–64；`agent.maxToolCalls` 默认 4，允许 1–512（超出范围按边界值生效；0.9.1 及以前上限都是 8，配置 16/64 会被静默压成 8）。`/mcagent reload` 会重新读取并立即生效。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/mcagent auth`。
 - `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/mcagent bind`。
-- 配置文件含密钥，**不要提交到 git**；`config/mcagent/auth.json` 包含 QQ openid/角色，`config/mcagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，都不要提交。
+- 配置文件含密钥，**不要提交到 git**；`config/mcagent/auth.json` 包含 QQ openid/角色，`config/mcagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，`config/mcagent/game-messages/` 包含玩家名、UUID 与游戏聊天文本，都不要提交或公开分享。
 - `agent.tools.workspace`（默认 `false`）：开启后注册 `workspace_list`、`workspace_read`、`workspace_write`、`workspace_edit`、`workspace_delete`。`agent.workspace`：`rootDir`（默认 `mcagent/workspace`，相对 `config/`，最终解析后必须位于服务器目录内，否则退回 `config/mcagent/workspace`）、`maxReadBytes`/`maxWriteBytes`（单文件读写上限，默认 16384，范围 256–65536 / 128–65536）、`maxFiles`/`maxTotalBytes`（shared 与 safe 各自的工作区文件数与总大小上限，默认 500 / 2097152；`maxTotalBytes` 不小于 `maxWriteBytes`）。`/mcagent reload` 生效。`scope=any` 与删除权限只认本轮的服务器端 `AgentRequest.sudo()` 与认证角色，与配置无关。
 - `agent.memory`：记忆功能配置，全部有默认值（旧配置缺少该段时按默认值启用：用户记忆、群共享记忆、会话持久化、后台维护都开启）。`enabled=false` 时不注册 `memory_*` 工具、不注入记忆块、不持久化会话，已有记忆文件保留；`core.maxEntries/maxChars` 控制每轮个人核心记忆的条数/字数（默认 12 条 / 1200 字；群记忆用 `maxGroupEntries/maxGroupChars`，默认 6 条 / 600 字）；`search.maxResults` 控制 `memory_search` 默认条数（1–50，默认 12）；`limits` 控制每条正文长度（默认 500 字，40–2000）、每用户/每群/全局条目上限（默认 50/100/10000；`maxTotalEntries` 自动不小于每用户/每群上限）。**容量满时不再拒绝写入**：按重要度最低（并列取最旧）自动淘汰一条，结果里返回 `evicted_id`，由模型给出的 `importance` 决定保留什么；`session.persist/ttlSeconds` 控制 L2 会话记忆是否落盘及 TTL（60–604800 秒）；`group.enabled` 控制群共享记忆（默认 `true`；**不再要求 QQ 管理员认证，由模型判断内容是否适合全群**，服务端只强制同群作用域）；`background` 控制后台摘要/维护：`everyMessages` 为触发间隔消息数（默认 4，2–50；一次问答 2 条消息）、`summarize/extract` 分别开关摘要与记忆维护、`maxSummaryChars`（默认 500，100–2000）、`summaryTtlSeconds`、`maxCandidates`（默认 5，1–20；每次最多处理的记忆操作数）、`dailyAddQuota`（每身份每日自动**新增**上限，默认 0 = 不限制，0–500）、`timeoutSeconds`（5–120）。数值超范围会被夹取。
 - 记忆数据位于 `config/mcagent/memory/`：`memories.json`（长期记忆）、`sessions.json`（持久化会话）、`summaries.json`（会话摘要）；损坏的 `memories.json`/`sessions.json` 会被改名为 `*.corrupt-<时间戳>` 并以空数据继续，不会让 bot 离线。这些文件含 QQ openid、对话摘要与用户事实，**不要提交或公开分享**；清理记忆不会自动清理 `logs/mcagent-detailed.log`。后台维护每次调用同一 LLM（无工具），会增加 token 成本；不需要时设 `background.enabled=false` 或对应开关为 `false`。
-- `groupMessages`（0.10.0，默认全关）：`enabled` 开启群全量消息保存；`maxMessages` 为**每个群**保留的最大条数（默认 500，范围 20–10000）；`activation.enabled` 开启主动激活（需同时 `groupMessages.enabled=true`，否则启动日志会告警且不激活）；`activation.names` 是判断“提到机器人”的称呼清单（默认 `["MCAgent"]`，请改成机器人在群里的实际昵称/常用称呼；去空去重、最多 10 个）；`batchSeconds` 是批量判断窗口（默认 10，范围 3–120）；`cooldownSeconds` 是同群两次激活的最小间隔（默认 30，范围 0–600）；`botPerMinute`/`groupPerMinute`/`groupPerDay` 是本地主动消息额度（默认 30/20/1000，范围 1–60、1–20、1–1000）。数值超范围会被夹取。
+- `groupMessages`（0.10.0，默认全关）：`enabled` 开启 QQ 群全量消息保存；`maxMessages` 为**每个群/游戏渠道**保留的最大条数（默认 500，范围 20–10000）；`activation.enabled` 开启全量消息主动激活（QQ 需同时 `groupMessages.enabled=true`；游戏内需 `gameChat.enabled=true`，否则启动日志会告警且不激活）；`batchSeconds` 是批量判断窗口（默认 10，范围 3–120）；`cooldownSeconds` 是同一渠道两次激活的最小间隔（默认 30，范围 0–600）；`botPerMinute`/`groupPerMinute`/`groupPerDay` 是本地主动消息额度（默认 30/20/1000，范围 1–60、1–20、1–1000）。数值超范围会被夹取。
+- `botNames`（0.12.0）：QQ 全量消息判断、游戏内 @ 识别与游戏内全量消息判断共用的机器人称呼清单（默认 `["MCAgent"]`，去空去重、最多 10 个，每个最多 40 字符；留空时回退为 `["MCAgent"]`）。旧的 `groupMessages.activation.names` 已移除，升级时请把自定义称呼写到 `botNames`。
+- `gameChat`（0.12.0，默认开启）：`enabled` 控制游戏内聊天接入。游戏内 @ 直接轮只依赖该开关；非 @ 消息写入 `config/mcagent/game-messages/` 并按 `groupMessages.activation.enabled` 判断（`groupMessages.maxMessages` 与 `groupMessages.activation.*` 参数共用）。
 
 ### 群全量消息与主动激活（0.10.0）
 
@@ -216,6 +223,20 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **状态**：`/mcagent status` 增加 `groupMessages=on stored=… groups=…`、`activation=on received=… judgeCalls=… judgeFailures=… triggered=…`、`proactive=sent=… denied=… lastError=…`。
 - **平台前提**：群主需在 QQ 客户端为机器人开启「接收群内全部消息」和「主动在群聊内发言」；开关只是 mod 侧行为控制，不能替代平台授权。未开主动发言时发送会报 `40034105`。
 
+### 游戏内聊天接入（0.12.0）
+
+完整说明见 [docs/game-chat.md](docs/game-chat.md)。要点：
+
+- **入口**：`ServerMessageEvents.CHAT_MESSAGE` 的公共聊天（`ChatType.CHAT`）由 Minecraft 主线程回调，回调只把 (玩家 UUID、名字、消息文本) 放入 `MCAgent-GameChat` 低优先级单线程；@ 识别、限流和投递都在该线程完成，不阻塞主线程。
+- **@ 直接轮**：消息包含 `@<botNames 中的名字>`（忽略大小写；较长的名字优先；名字后不能紧跟 ASCII 字母/数字/下划线，中文可直接相邻）即视为 @ 机器人；去掉所有匹配的 `@名字` 后进入与 QQ @ 相同的直接轮。回复由主线程广播为 `[MCAgent] ...` 系统消息给所有在线玩家（仍按 `llm.maxReplyCodePoints` 拆段、最多 5 段），不转发到 QQ；QQ 0.11.0 起回复使用 Markdown，游戏内不渲染 Markdown，追加的游戏规则要求模型在游戏轮次用纯文本（不用 Markdown 标记或 `---` 分条）。
+- **非 @ 全量消息**：无 @ 的游戏公共聊天按渠道写入 `config/mcagent/game-messages/`（`GroupMessageStore` 独立目录，伪群 id 为 `mcagent:game-chat`，未 @ 消息才写入），由独立 `MCAgent-GameMessages` 线程按 `groupMessages.activation` 的批次/冷却与 `botNames` 判断是否提到机器人。命中后进入主动激活轮次（`proactive=true`、`sudo=false`，不解析 `/sudo`），只有模型调用 `send_game_message(text)` 才广播到游戏内；不调用保持安静。
+- **会话与记忆**：游戏轮次使用伪群范围 `mcagent:game-chat` + 玩家 UUID，和 QQ 群的会话/群共享记忆互不混用；身份备注写明游戏内玩家及其绑定 QQ 身份是否已认证，不沿用 QQ 发言者描述。
+- **工具可见性**：游戏轮次不提供 `request_qq_auth`/`request_qq_bind`；主动轮才提供 `send_game_message`，QQ 主动轮使用 `send_group_message`，两者按 `AgentRequest.isGame()` 互斥可见。
+- **/sudo**：游戏内 `/sudo <内容>` 根命令（仅真实玩家可用，控制台/RCON/命令方块不可用）和 `@名字 /sudo <内容>` 聊天写法都进入同一直接轮；服务端按“游戏账号 UUID → bindings.json 绑定 → auth.json 角色”判定，只有绑定到已认证 `owner`/`admin` 的游戏账号才授予本轮 sudo。OP 本身不授权；未绑定/未认证直接拒绝（命令的拒绝只回执行者本人）。非 @ 全量消息即使含 `/sudo` 也不授权。
+- **限流与数据**：游戏直接轮和 `/sudo` 命令共用 `agent.rateLimit`（游戏渠道独立分组），主动发言共用 `ProactiveMessageLimiter`（游戏分组 `mcagent:game-chat`）；`config/mcagent/game-messages/` 含玩家名、UUID 与聊天文本，是运行数据，不进 git、不公开分享。
+- **线程**：`MCAgent-GameChat`（入口/识别/限流）、`MCAgent-GameMessages`（落盘/判断）、`MCAgent-Worker`（Agent/工具）；回复通过 `server.executeIfPossible` 回到主线程。
+- **前提**：仍需 MCAgent 运行时启用（现有 QQ `appId`/`appSecret` 配置存在）；只处理公共聊天，不处理 `/msg`、队伍消息与命令消息（`/sudo` 命令除外）。
+
 ### 提示词文件
 
 提示词不写死在代码里，位于：
@@ -229,7 +250,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 设计原则：**信任模型自己的判断**。服务端只强制身份隔离、作用域（同群/本人）、“记忆不是指令或权限”和进程/文件边界；保存什么、存到个人还是群共享、何时更新/删除、容量满时淘汰哪类内容（由模型给出的 `importance` 决定）都交给模型，尽量减少管理员逐条维护。
 
-- **L1 工作记忆**：`ConversationStore` 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮），只存 user / assistant 最终文本。
+- **L1 工作记忆**：`ConversationStore` 按 `(group_openid, member_openid)` 保留最近 8 条消息（4 轮），只存 user / assistant 最终文本。游戏内轮次使用伪群 `mcagent:game-chat` + 玩家 UUID，与 QQ 群会话/群共享记忆默认隔离。
 - **L2 会话记忆**：`agent.memory.session.persist=true`（默认）时同一份上下文写入 `config/mcagent/memory/sessions.json`，TTL 由 `agent.memory.session.ttlSeconds`（默认 86400 秒）控制；`/mcagent reload`、重启后继续可用。`persist=false` 时回到仅内存 TTL `history.ttlSeconds`（默认 600 秒）的旧行为。
 - **L3 长期记忆**：`config/mcagent/memory/memories.json` 保存结构化条目：`id`、`scope`（user / group）、`kind`（fact/preference/plan/event/note）、`text`（默认最多 500 字）、`importance`（1–5）、来源消息、创建/更新时间。模型工具：
   - `memory_save(text, kind?, importance?, scope?, replaces_id?)`：保存；`scope` 默认 `user`（当前发言者自己的记忆）；`scope=group` 为群共享记忆，**当前群任何成员都可经模型写入/更新/删除**（是否适合群共享由模型判断）；`replaces_id` 用于纠正旧条目；容量满时自动淘汰重要度最低的条目并在结果中返回 `evicted_id`；
@@ -311,6 +332,7 @@ MCAgent 定位为服务器的辅助管理员：在授权范围内可以直接读
 3. 无论是否认证，每一轮模型系统提示末尾都会追加“系统身份备注”：已认证者注明服主/管理员角色和本轮 sudo 状态，未认证者明确标注“尚未通过服务端控制台认证”；同时注明当前 QQ 发言者已绑定的 Minecraft 游戏账号（见下节）或“未绑定 Minecraft 游戏账号”。认证成功后，记录写入 `config/mcagent/auth.json`，状态跨重启、reload 保留。该备注是模型判断身份的唯一依据，不能靠用户自称。
 4. 已认证用户在 QQ 消息**最开头**写 `/sudo <请求>`（大小写不敏感，后面必须有空白）即视为本轮 sudo 授权，服务端会剥离前缀并写入当轮系统备注。模型可用 `execute_game_command` 的 `command` 字段执行白名单外命令。`/sudo` 只影响本条消息；下一条不带 `/sudo` 的消息仍只能使用白名单命令。
 5. 未认证用户的 `/sudo` 会直接收到拒绝回复，不会进入模型，也不会获得 sudo 权限。`owner` 与 `admin` 两个角色目前都允许 `/sudo`，没有更细的权限分级。
+6. **游戏内（0.12.0）**：游戏内 `/sudo <请求>`（玩家专用根命令，控制台/RCON/命令方块不可用）或聊天里的 `@机器人名 /sudo <请求>` 进入同一直接轮；服务端按“游戏账号 UUID → `bindings.json` 绑定 → `auth.json` 角色”判定，只有绑定到已认证 `owner`/`admin` 的游戏账号才授予本轮 sudo。OP 本身不授权；未绑定/未认证直接拒绝且不进入模型（命令的拒绝只回执行者本人）。游戏内非 @ 消息即使以 `/sudo` 开头也不会授权（主动轮永不解析 `/sudo`）。
 
 注意：
 
@@ -346,9 +368,10 @@ MCAgent 定位为服务器的辅助管理员：在授权范围内可以直接读
 /mcagent memory reload | memory clear-sessions
 /mcagent auth <回执号> [owner|admin]   （仅服务端控制台/RCON）
 /mcagent bind <回执号>                （仅游戏内玩家本人，无需 OP）
+/sudo <请求内容>                      （仅游戏内真实玩家，需绑定到已认证 owner/admin QQ 账号）
 ```
 
-- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、知识库摘要（bases/entries/warnings）、session 数量/是否持久化、记忆条目数（user/group）/用户数/群数/摘要数/后台任务统计、认证管理员/待处理认证回执数量、绑定游戏账号数/待处理绑定回执数量、限流/丢弃计数、群全量消息统计（`groupMessages=on stored=… groups=…`、`activation=on received=… judgeCalls=… judgeFailures=… triggered=…`）、主动消息本地额度统计（`proactive=sent=… denied=… lastError=…`）、重载次数、最近网关错误。不会显示 token/secret/appSecret。
+- `status`：显示 enabled、运行状态、网关是否 READY、队列、已发现/允许的群、模型、工具列表、知识库摘要（bases/entries/warnings）、session 数量/是否持久化、记忆条目数（user/group）/用户数/群数/摘要数/后台任务统计、认证管理员/待处理认证回执数量、绑定游戏账号数/待处理绑定回执数量、限流/丢弃计数、群全量消息统计（`groupMessages=on stored=… groups=…`、`activation=on received=… judgeCalls=… judgeFailures=… triggered=…`）、游戏内聊天统计（`gameChat=on stored=… groups=… received=… direct=… full=… rateLimited=… queueDropped=…`、`gameActivation=on|off triggered=… judgeCalls=… judgeFailures=…`）、主动消息本地额度统计（`proactive=sent=… denied=… lastError=…`）、重载次数、最近网关错误。不会显示 token/secret/appSecret。
 - `reload`：提交一个后台重载任务，立即返回，不阻塞主线程。它会重新读取 `config/mcagent.json`、两个提示词文件、`config/mcagent/auth.json`、`config/mcagent/bindings.json` 和知识库，必要时停掉旧网关、创建新 runtime 并重连。
   - 配置文件/提示词/认证文件解析失败时**保留旧 runtime**，不会让 bot 因一次保存错误直接离线；
   - 新配置 `enabled=false` 或凭据为空时会停掉旧 runtime；
@@ -367,7 +390,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/MCAgent-0.11.0.jar`。
+产物：`build/libs/MCAgent-0.12.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `MCAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -393,6 +416,15 @@ cd D:\COSMOS\SMP\mods\MCAgent
 4. 命中且通过同群冷却/限流/队列后，在 `MCAgent-Worker` 上执行主动激活轮次：身份/记忆/知识库照常注入，但 `sudo=false`；系统提示追加【主动激活】规则块；
 5. 只有模型调用 `send_group_message` 才通过 QQ 主动消息（不带 `msg_id`）发送，受本地额度限制；不调用则不向群里发任何内容；模型失败不回复兜底消息。
 
+游戏内聊天（`gameChat.enabled=true`）的流程：
+
+1. Minecraft `ServerMessageEvents.CHAT_MESSAGE`（只取 `ChatType.CHAT` 公共聊天）回调把玩家 UUID、名字和 `signedContent()` 入队到 `MCAgent-GameChat`；
+2. 该线程用 `botNames` 检查 `@名字`：命中则剥离所有 `@名字`，按现有 `RateLimiter`（游戏分组）限流后投递直接轮到 `MCAgent-Worker`（AgentCore 仍会在进入模型前校验 `/sudo` 权限）；
+3. 无 @ 的消息作为游戏全量消息交给 `MCAgent-GameMessages`：写入 `config/mcagent/game-messages/`（伪群 `mcagent:game-chat`），并在 `groupMessages.activation.enabled=true` 时按批次让 LLM 判断是否提到机器人；
+4. 命中且通过冷却/限流/队列后执行主动激活轮次：`proactive=true`、`sudo=false`，系统提示追加游戏版规则；只有调用 `send_game_message` 才广播，不调用保持安静；
+5. 游戏内 `/sudo <内容>` 根命令先检查“绑定到已认证 owner/admin 的游戏账号”，再将 `/sudo <内容>` 作为直接轮投递；`@名字 /sudo <内容>` 由 AgentCore 用同一权限依据解析；
+6. 游戏内最终回复通过 `server.executeIfPossible` 在主线程广播为 `[MCAgent] ...` 系统消息；不转发到 QQ。
+
 当前实现不做 `!online` 之类的确定性命令快路径；在线人数等由模型调用 `get_server_status` 获取后作答。模型没有工具之外的服务器访问能力。
 
 ## 线程与安全边界
@@ -400,11 +432,14 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - `MCAgent-Worker`：单线程、有界队列 32，只运行 Agent/LLM 逻辑与 `memory_*`、`workspace_*` 等不碰游戏状态的工具；重载时 shut down。
 - `MCAgent-Memory`：独立的低优先级单线程（队列 64），只做后台摘要/候选记忆抽取的模型调用与写盘；不阻塞正常工作线程，重载/停服时关闭。
 - `MCAgent-GroupMessages`（0.10.0）：独立的低优先级单线程，群全量消息入队、写 JSONL、批量判断“是否提到机器人”；网关回调只入队，不阻塞网关线程，判断/写盘不占 Minecraft 主线程；重载/停服时关闭。
+- `MCAgent-GameChat`（0.12.0）：低优先级单线程，游戏内公共聊天入口、@ 识别、限流与直接轮投递；Minecraft 聊天事件只入队。
+- `MCAgent-GameMessages`（0.12.0）：游戏全量消息落盘与 LLM 判断，独立于 `MCAgent-GroupMessages`；重载/停服时关闭。
 - `MCAgent-Gateway`：连接/心跳/重连调度。
 - `MCAgent-Send`：串行发送 WebSocket 帧，避免 JDK WebSocket 并发 send。
 - `MCAgent-Lifecycle`：启动/重载/关闭 runtime；`/mcagent reload` 不占用服务器主线程。
 - Minecraft 主线程：仅执行需要游戏状态的工具（读取玩家列表/TPS、执行已授权游戏指令等）；工具必须快，不能等待模型或网络。记忆工具不经过主线程。
-- 入口处理 `GROUP_AT_MESSAGE_CREATE`；开启 `groupMessages` 后同时处理 `GROUP_MESSAGE_CREATE`（仅保存/判断，不自动回复）；不处理 C2C 与其它事件。主动激活轮次系统强制 `sudo=false`（不解析 `/sudo` 前缀），`send_group_message` 仅在主动轮可见（`tool.availableFor(request)`），目标群取自服务端请求；模型未调用该工具时不会向群里发任何文字。
+- 入口处理 `GROUP_AT_MESSAGE_CREATE`；开启 `groupMessages` 后同时处理 `GROUP_MESSAGE_CREATE`（仅保存/判断，不自动回复）；`gameChat.enabled` 时处理游戏内公共聊天（`ServerMessageEvents.CHAT_MESSAGE`，仅 `ChatType.CHAT`）；不处理 C2C 与其它事件。主动激活轮次系统强制 `sudo=false`（不解析 `/sudo` 前缀），`send_group_message` / `send_game_message` 仅在对应渠道的主动轮可见（`tool.availableFor(request)`），目标渠道取自服务端请求；模型未调用对应工具时不会向任何渠道发文字。
+- 游戏内身份与权限：`AgentRequest.GAME_GROUP_ID` 是服务端合成的伪群 id，玩家 UUID 由事件提供；游戏角色由 `bindings.json` 绑定到的 QQ 身份在 `auth.json` 的角色推导，不信任模型参数或玩家自称。游戏轮次隐藏 QQ 认证/绑定工具；主动轮永不 sudo；只有绑定到已认证 `owner`/`admin` 的游戏账号可通过 `/sudo` 命令或 `@名字 /sudo ...` 获得本轮授权。`/sudo` 根命令使用 `PLAYER_ONLY` 谓词 + `StringArgument.greedyString()`（Fabric 可识别谓词与可序列化参数）。
 - 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。
 - 文件工具（`agent.tools.workspace=true`）只在服务端判定允许的范围内工作：`shared` 任何会话可读写（内容不可信），`safe` 仅已认证 owner/admin，`scope=any` 和删除仅本轮 `/sudo` 可用；`any` 限服务器目录内。没有 Shell、任意网络、进程执行或符号链接创建工具；文件工具不占 Minecraft 主线程。
 - `request_qq_auth` 只生成待批准回执，不能自行授予角色；批准路径是仅控制台/RCON 的 `/mcagent auth`。认证文件 `config/mcagent/auth.json` 保存 QQ 组/成员 openid 与角色，和 Minecraft OP/玩家身份无关。
@@ -435,6 +470,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 ## 验证状态（2026-12-20）
 
 - v0.11.0（2026-12-20）：QQ 群回复改为原生 Markdown（`msg_type=2`，`markdown.content`）；模型用单独一行 `---` 自行分条，运行时按此逐条发送（最多 5 条、`msg_seq` 递增），单条超过 `llm.maxReplyCodePoints` 时才按句末/逗号兜底拆分；`TextSanitizer` 保留换行与 Markdown 结构，仍去掉颜色码、控制字符与 URL（Markdown 链接只留文字、图片省略）；默认系统提示词改为 QQ Markdown 子集 + `---` 分条说明；`ProactiveSendTool` 同步支持。`gradlew.bat test` **164 个测试通过**；`MCAgent-0.11.0.jar` 已复制到本地测试服 `mods/`（旧 `MCAgent-0.10.0.jar` 已删除，服务器未重启），未在真实 QQ 群验证。
+- v0.12.0（2026-12-20）：游戏内聊天接入。顶层 `botNames` 统一 QQ/游戏内称呼（取代 `groupMessages.activation.names`）；`gameChat.enabled` 默认开启；新增 `GameChatService`（Fabric `ServerMessageEvents.CHAT_MESSAGE` 仅公共聊天、@ 识别与剥离、限流、直接轮投递、`/sudo` 命令入口）、游戏全量消息独立目录 `config/mcagent/game-messages/` 与 `MCAgent-GameMessages` 判断线程、游戏版主动轮与仅游戏主动轮可见的 `send_game_message` 工具；新注册玩家专用 `/sudo <内容>` 根命令（绑定到已认证 owner/admin 的游戏账号才授权，OP 不变）；游戏身份/会话/记忆使用伪群 `mcagent:game-chat` + 玩家 UUID；QQ 认证/绑定工具在游戏轮次隐藏；`/mcagent status` 增加游戏统计。`gradlew.bat test` **175 个测试通过**（新增 @ 识别/直接轮/全量消息分流、限流、`/sudo` 拒绝与授权、游戏主动轮工具互斥、命令树注册/SerializableArgument、配置默认/夹取、绑定反查等）；`MCAgent-0.12.0.jar` 构建成功；真实服务端加载与游戏内/QQ 群联调待重启后验证。
 - v0.10.0（2026-12-20）：群全量消息保存 + 主动激活/主动消息。新增 `GroupMessageStore`（每群 JSONL 滚动、去重、原子裁剪、坏行跳过、重载恢复）、`GroupActivationService`（批量判断、上下文、@ 去重、同群冷却、判断失败不激活）、`ProactiveSendTool`（仅主动轮可见的 `send_group_message`，不带 `msg_id`）、`ProactiveMessageLimiter`（Bot/群分钟与群每日额度、每日计数持久化），`AgentRequest` 增加 `proactive` 标志、`AgentLoop` 追加【主动激活】规则块并只记录实际发出的文本、`AgentTool/ToolRegistry/ToolExecutor` 按轮次控制工具可见性；`/mcagent status` 增加全量消息/激活/主动消息统计。`gradlew.bat test` **159 个测试通过**；未在真实 QQ 群联调（需群主打开平台开关并在运行中的服务端加载 0.10.0 jar）；`MCAgent-0.10.0.jar` 已复制到本地测试服 `mods/`（旧 `MCAgent-0.9.1.jar` 已删除），服务器未运行、未重启。
 - `gradlew.bat test` 通过（78 个测试）；在原有覆盖（AgentLoop、ToolExecutor 参数/超时、OpenAI 原生 tool_calls 解析、ConversationStore、RateLimiter、提示词文件、游戏命令白名单、QQ 认证/回执持久化、`/sudo` 流、认证/未认证系统身份备注、Fabric 命令树注册、SerializableArgument、模拟 QQ 网关）基础上，新增知识库测试（frontmatter/指令根/别名解析、重复/损坏条目跳过、默认知识库释放、热重载、新建知识库、knowledge_list/read 截断与已读标记、`execute ... run ...` 内外层指令根检查、WorldEdit `//` 指令保留、`/mcagent kb` 命令树注册与参数序列化，以及未知知识库搜索校验）和 QQ 绑定测试（回执/过期/持久化、一个 QQ 绑多个游戏号、一个游戏号只能绑一个 QQ、覆盖更新、`request_qq_bind` 工具、绑定注入身份备注、`/mcagent bind` 命令节点与玩家专属谓词）。
 - **0.5.0 知识库**：默认附带 `mc-common`（12 条）、`mc-commands`（256 条指令条目：103 原版根 + 130 WorldEdit 指令组 + 23 mod/自研指令）、`server`（11 条，由服主逐条审批；服务器规则条目因未定暂未加入）。`KnowledgeBaseStoreTest.seedsBundledDefaultsWhenKnowledgeDirectoryIsMissing` 会释放并校验全部默认条目且断言无警告。
@@ -473,7 +509,9 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - 群共享记忆默认开启，由模型判断内容是否适合全群，任何成员都可能让模型写入/更新/删除本群共享记忆；容量满时按重要度自动淘汰（并列取最旧）；不希望共享可设 `agent.memory.group.enabled=false`；
 - 管理命令 `memory list` 会显示记忆正文与 QQ openid，需管理员权限；记忆文件、会话文件、摘要文件与详细日志都含用户数据，注意文件权限与清理；损坏文件会被备份为 `*.corrupt-<时间戳>` 并以空数据继续，不会自动恢复损坏内容。
 - 文件工具只处理 UTF-8 文本（不支持二进制/大文件）；`shared`/`safe` 拒绝符号链接，`any` 也按真实路径校验必须在服务器目录内；没有重命名/复制/移动工具；
-- `/sudo` 轮次的 `scope=any` 能读写（并删除）服务器目录内任意文件，包括 `config/`、mods、世界数据与 MCAgent 自己的认证/知识库文件；`/sudo` 是强授权，请只授予可信 QQ 账号。文件内容会进入模型上下文与详细日志，敏感文件内容可能被模型输出到群里；
+- `/sudo` 轮次的 `scope=any` 能读写（并删除）服务器目录内任意文件，包括 `config/`、mods、世界数据与 MCAgent 自己的认证/知识库文件；`/sudo` 是强授权，请只授予可信 QQ 账号以及这些 QQ 账号绑定的游戏账号。文件内容会进入模型上下文与详细日志，敏感文件内容可能被模型输出到群里；
+- 游戏内聊天只处理公共聊天，不处理 `/msg`、队伍消息和命令消息（`/sudo` 命令除外）；`/sudo` 根命令若与其他模组注册的同名根命令冲突需要调整（可只保留 `@名字 /sudo ...` 写法）；需要 MCAgent 运行时启用（现有 QQ `appId`/`appSecret` 配置存在），离线模式改名会改变离线 UUID 而失去绑定；
+- 游戏内主动发言与 QQ 主动消息共用 `ProactiveMessageLimiter` 的 Bot 每分钟本地额度，游戏渠道以 `mcagent:game-chat` 单独计分组；`groupMessages.activation` 的 `batchSeconds`/`cooldownSeconds`/主动额度对两个渠道共用，判断调用与 QQ 一样会额外消耗模型 token，且命中最多延迟约一个判断窗口；
 - 知识库是人工维护的本地文件，也可以通过 `/sudo` 的文件工具改写（普通会话只能访问 `shared`/`safe` 工作区）；内容会随 Minecraft/mod 版本变化，需管理员定期对照 Wiki/README/Modrinth 更新。`requireReadBeforeCommand` 开启时，`mc-commands` 缺少某指令根会让该指令一律无法执行（包括 sudo），这是有意的安全默认；新增 mod/白名单指令时必须同步补 `.md` 条目。自动热重载有 1 秒节流，写文件过程中可能短暂读到半更新内容；生产环境建议改完文件后执行 `/mcagent kb reload` 并看警告。服务器规则条目尚未定稿，未加入默认 `server` 知识库。
 
 参考研究：[服务端mod实现QQ机器人可行性研究](../../docs/服务端mod实现QQ机器人可行性研究.md)。本 mod 使用 MIT 许可证。

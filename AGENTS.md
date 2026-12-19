@@ -1,6 +1,6 @@
 # AGENTS.md — MCAgent 工作区说明
 
-MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群 @ 助手。设计文档见 `docs/`，行为以 `README.md` 为准。
+MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手。设计文档见 `docs/`，行为以 `README.md` 为准。
 
 ## 1. 修改流程：先 fork，完成后合并
 
@@ -55,7 +55,7 @@ cd D:\COSMOS\SMP\.worktrees\MCAgent\<task-slug>
 
 - Java 25，Fabric Loader 0.20.1+，Fabric API 0.169.4+26.4，Minecraft 26.4。
 - 产物 `build/libs/MCAgent-<version>.jar`。
-- 命令树/参数类型变更时，除单测外要保留 `MCAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `getString()`）。
+- 命令树/参数类型变更时，除单测外要保留 `MCAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `StringArgument.greedyString()` / `getString()`）；`/mcagent` 与 `/sudo` 都要覆盖。
 - 测试不启动 Minecraft 服务端；涉及服务端线程的工具执行通过假 executor 验证。
 
 ## 3. 部署到本地测试服
@@ -81,10 +81,11 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 5. 其他约定
 
-- 线程边界：模型/QQ 网络不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆与文件工作区工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `MCAgent-Memory` 上进行。
+- 线程边界：模型/QQ 网络/游戏聊天不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆与文件工作区工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `MCAgent-Memory` 上进行；游戏聊天入口、全量消息判断分别在 `MCAgent-GameChat`、`MCAgent-GameMessages` 上进行，聊天事件回调只入队。
+- 游戏内聊天（0.12.0）：游戏内 `@botNames` 直接轮等同 QQ @，非 @ 消息等同群全量消息；`botNames` 是 QQ 判断器与游戏内共用的唯一称呼配置（默认 `["MCAgent"]`）。游戏全量消息在 `config/mcagent/game-messages/`（运行数据，含玩家名/UUID/聊天文本，不进 git、不公开）；游戏主动轮只能调用 `send_game_message` 发言且 `sudo=false`；游戏身份用伪群 `mcagent:game-chat` + 玩家 UUID，角色由 `bindings.json` → `auth.json` 推导；`/sudo` 玩家专用根命令与 `@名字 /sudo ...` 只对绑定到已认证 owner/admin 的游戏账号生效，OP 本身不授权；游戏回复在主线程广播为 `[MCAgent] ...`，不转发 QQ；`request_qq_auth`/`request_qq_bind` 在游戏轮次隐藏。
 - 文件工作区（2026-12-19）：`shared` 任意会话可读写（内容默认不可信）、`safe` 仅认证 owner/admin、`scope=any` 与 `workspace_delete` 仅本轮 sudo 可用且限服务器目录内；权限只由服务端 `AgentRequest.authRole()/sudo()` 判定，不要改成信任模型参数或聊天自称。
 - 记忆不是权限：认证、绑定、`/sudo` 只由 `QQAuthStore` / `QQBindStore` / 服务端判定；不要把 `MemoryStore` 接入这些判断。
-- 隐私：`config/mcagent/memory/` 下含 QQ openid、对话摘要与用户事实；`logs/mcagent-detailed.log` 含消息全文。两者都是运行数据，不进 git、不公开分享。
-- 群全量消息与主动激活（0.10.0）：`config/mcagent/group-messages/` 与 `config/mcagent/proactive-state.json` 是运行数据（前者含 QQ 消息与 openid），不进 git、不公开分享。全量消息的写盘与“是否提到机器人”的模型判断只在独立低优先级线程 `MCAgent-GroupMessages` 上进行（网关回调只入队，不占网关/主线程）；命中后在原 `MCAgent-Worker` 上执行主动轮次（`AgentRequest.proactive=true`、系统强制 `sudo=false`，不解析 `/sudo` 前缀）；`send_group_message` 只在 `request.proactive()` 时可见/可用，目标群取自服务端请求，模型只能传 `text`；主动消息不带 `msg_id`，必须经 `ProactiveMessageLimiter`（Bot 30/分默认、群 20/分、群 1000/日）并支持平台错误码回显。模型未调用该工具时不向群里发任何文本，主动轮失败不回复兜底消息。
+- 隐私：`config/mcagent/memory/` 下含 QQ openid、对话摘要与用户事实；`config/mcagent/game-messages/` 含玩家名、UUID 与游戏聊天；`logs/mcagent-detailed.log` 含消息全文。这些都是运行数据，不进 git、不公开分享。
+- 群全量消息与主动激活（0.10.0）：`config/mcagent/group-messages/` 与 `config/mcagent/proactive-state.json` 是运行数据（前者含 QQ 消息与 openid），不进 git、不公开分享。全量消息的写盘与“是否提到机器人”的模型判断只在独立低优先级线程 `MCAgent-GroupMessages` 上进行（网关回调只入队，不占网关/主线程）；命中后在原 `MCAgent-Worker` 上执行主动轮次（`AgentRequest.proactive=true`、系统强制 `sudo=false`，不解析 `/sudo` 前缀）；`send_group_message` 只在 QQ 主动轮可见/可用（游戏主动轮用 `send_game_message`，两者按 `AgentRequest.isGame()` 互斥），目标渠道取自服务端请求，模型只能传 `text`；主动消息不带 `msg_id`，必须经 `ProactiveMessageLimiter`（Bot 30/分默认、群 20/分、群 1000/日）并支持平台错误码回显。模型未调用该工具时不向群里发任何文本，主动轮失败不回复兜底消息。
 - 配置文件含密钥（`config/mcagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
 - 发现本文件与现状不符时顺手修正，并在提交信息里说明。
