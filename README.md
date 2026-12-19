@@ -5,7 +5,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 > 记忆功能：[docs/memory.md](docs/memory.md)
 > 文件工作区（0.9.0 已实现）：[docs/workspace.md](docs/workspace.md)
-> 协作约定（fork-编辑-合并工作流）：[AGENT.md](AGENT.md)
+> 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
 ## 当前版本（0.9.1）
 

@@ -150,4 +150,4 @@ Java 语法：
 - 凡改动会影响玩家可见知识的内容（自研 mod 的指令/玩法/权限、服务器地址/端口/官网/QQ群、认证与邀请码规则、世界/对局/活动规则、mod 列表或客户端 mod 要求等），必须同步更新 `kb-defaults/`。
 - 指令根在 `mc-commands` 中每个根一条，新增或改名指令根必须补条目（否则执行会被门禁拒绝）；并同步 `examples/qqagent.example.json` 与 README 示例。
 - **任何 `kb-defaults/` 内容的修改都必须先列出草稿并请求用户审批，批准后再写入；`server` 库逐条审批。** 运行时 `config/qqagent/kb/` 的改动同样先征得用户同意。
-- 改完更新 `kb-defaults/manifest.txt`，运行测试（默认知识库测试需无警告），同步到 `server/26.4-fabric-localtest/config/qqagent/kb/`，并提醒管理员 `/qqagent kb reload`。源仓库 `AGENT.md` §7 有同一规则。
+- 改完更新 `kb-defaults/manifest.txt`，运行测试（默认知识库测试需无警告），同步到 `server/26.4-fabric-localtest/config/qqagent/kb/`，并提醒管理员 `/qqagent kb reload`。源仓库 `AGENTS.md` §7 有同一规则。
