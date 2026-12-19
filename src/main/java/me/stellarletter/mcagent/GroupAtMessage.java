@@ -4,10 +4,17 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
- * Subset of the QQ GROUP_AT_MESSAGE_CREATE event that this minimal agent needs.
+ * Subset of the QQ GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE events that
+ * this minimal agent needs. Full-group messages use the same fields; only
+ * {@code content} differs (it keeps {@code <@member_openid>} mention tags).
  */
 public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
-                             String nickname, String content) {
+                             String nickname, String content, String timestamp) {
+
+    public GroupAtMessage(String id, String groupOpenId, String memberOpenId,
+                          String nickname, String content) {
+        this(id, groupOpenId, memberOpenId, nickname, content, "");
+    }
 
     /** Returns null for malformed events or messages sent by another bot. */
     public static GroupAtMessage from(JsonObject d) {
@@ -39,7 +46,8 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
         if (nickname.isBlank()) {
             nickname = "群友";
         }
-        return new GroupAtMessage(id, groupOpenId, memberOpenId, nickname, content.trim());
+        String timestamp = str(d, "timestamp", "");
+        return new GroupAtMessage(id, groupOpenId, memberOpenId, nickname, content.trim(), timestamp);
     }
 
     static String str(JsonObject object, String key, String fallback) {

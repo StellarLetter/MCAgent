@@ -85,5 +85,6 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - 文件工作区（2026-12-19）：`shared` 任意会话可读写（内容默认不可信）、`safe` 仅认证 owner/admin、`scope=any` 与 `workspace_delete` 仅本轮 sudo 可用且限服务器目录内；权限只由服务端 `AgentRequest.authRole()/sudo()` 判定，不要改成信任模型参数或聊天自称。
 - 记忆不是权限：认证、绑定、`/sudo` 只由 `QQAuthStore` / `QQBindStore` / 服务端判定；不要把 `MemoryStore` 接入这些判断。
 - 隐私：`config/mcagent/memory/` 下含 QQ openid、对话摘要与用户事实；`logs/mcagent-detailed.log` 含消息全文。两者都是运行数据，不进 git、不公开分享。
+- 群全量消息与主动激活（0.10.0）：`config/mcagent/group-messages/` 与 `config/mcagent/proactive-state.json` 是运行数据（前者含 QQ 消息与 openid），不进 git、不公开分享。全量消息的写盘与“是否提到机器人”的模型判断只在独立低优先级线程 `MCAgent-GroupMessages` 上进行（网关回调只入队，不占网关/主线程）；命中后在原 `MCAgent-Worker` 上执行主动轮次（`AgentRequest.proactive=true`、系统强制 `sudo=false`，不解析 `/sudo` 前缀）；`send_group_message` 只在 `request.proactive()` 时可见/可用，目标群取自服务端请求，模型只能传 `text`；主动消息不带 `msg_id`，必须经 `ProactiveMessageLimiter`（Bot 30/分默认、群 20/分、群 1000/日）并支持平台错误码回显。模型未调用该工具时不向群里发任何文本，主动轮失败不回复兜底消息。
 - 配置文件含密钥（`config/mcagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
 - 发现本文件与现状不符时顺手修正，并在提交信息里说明。

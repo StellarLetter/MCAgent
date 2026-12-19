@@ -142,4 +142,43 @@ class MCAgentConfigTest {
         assertEquals(2, config.agent.memory.background.everyMessages);
         assertEquals(99, config.agent.memory.background.dailyAddQuota);
     }
+
+    @Test
+    void groupMessageDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
+        MCAgentConfig defaults = MCAgentConfig.load(dir);
+        assertFalse(defaults.groupMessages.enabled);
+        assertEquals(500, defaults.groupMessages.maxMessages);
+        assertFalse(defaults.groupMessages.activation.enabled);
+        assertEquals(java.util.List.of("MCAgent"), defaults.groupMessages.activation.names);
+        assertEquals(10, defaults.groupMessages.activation.batchSeconds);
+        assertEquals(30, defaults.groupMessages.activation.cooldownSeconds);
+        assertEquals(30, defaults.groupMessages.activation.botPerMinute);
+        assertEquals(20, defaults.groupMessages.activation.groupPerMinute);
+        assertEquals(1000, defaults.groupMessages.activation.groupPerDay);
+
+        Files.writeString(dir.resolve(MCAgentConfig.FILE_NAME), """
+                {
+                  "groupMessages": {
+                    "maxMessages": 5,
+                    "activation": {
+                      "batchSeconds": 1,
+                      "cooldownSeconds": 9999,
+                      "botPerMinute": 999,
+                      "groupPerMinute": 0,
+                      "groupPerDay": 99999,
+                      "names": [" MCAgent ", "MCAgent", "", "小助手"]
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        MCAgentConfig config = MCAgentConfig.load(dir);
+
+        assertEquals(20, config.groupMessages.maxMessages);
+        assertEquals(3, config.groupMessages.activation.batchSeconds);
+        assertEquals(600, config.groupMessages.activation.cooldownSeconds);
+        assertEquals(60, config.groupMessages.activation.botPerMinute);
+        assertEquals(1, config.groupMessages.activation.groupPerMinute);
+        assertEquals(1000, config.groupMessages.activation.groupPerDay);
+        assertEquals(java.util.List.of("MCAgent", "小助手"), config.groupMessages.activation.names);
+    }
 }

@@ -34,6 +34,17 @@ public final class ToolRegistry {
         return List.copyOf(specs);
     }
 
+    /** Specs visible to the model for one round (tools may be round-specific). */
+    public List<ToolSpec> specs(AgentRequest request) {
+        List<ToolSpec> specs = new ArrayList<>(tools.size());
+        for (AgentTool tool : tools.values()) {
+            if (tool.availableFor(request)) {
+                specs.add(tool.spec());
+            }
+        }
+        return List.copyOf(specs);
+    }
+
     public List<String> names() {
         return List.copyOf(tools.keySet());
     }

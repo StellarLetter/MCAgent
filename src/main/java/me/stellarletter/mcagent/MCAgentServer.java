@@ -154,8 +154,15 @@ public final class MCAgentServer {
                 + " memoryGroup=" + newConfig.agent.memory.group.enabled
                 + " memorySessionPersist=" + newConfig.agent.memory.session.persist
                 + " memoryBackground=" + newConfig.agent.memory.background.enabled
+                + " groupMessages=" + newConfig.groupMessages.enabled
+                + " groupMessagesMax=" + newConfig.groupMessages.maxMessages
+                + " activation=" + newConfig.groupMessages.activation.enabled
                 + " detailedLog=" + newConfig.agent.detailedLog
                 + " detailedLogFile=" + newConfig.agent.detailedLogFile);
+        if (newConfig.groupMessages.activation.enabled && !newConfig.groupMessages.enabled) {
+            LOGGER.warn("MCAgent groupMessages.activation.enabled=true but groupMessages.enabled=false; "
+                    + "proactive activation is inactive");
+        }
 
         if (!newConfig.enabled) {
             stopOldRuntime();
@@ -287,6 +294,71 @@ public final class MCAgentServer {
             queueDropped.incrementAndGet();
             LOGGER.warn("MCAgent worker queue is full; dropping message {}", message.id());
             DetailedLog.event("drop", "message=" + message.id() + " reason=worker queue full");
+        }
+    }
+
+    /** True when the message id already arrived (or is arriving) as GROUP_AT_MESSAGE_CREATE. */
+    private boolean wasHandledAsAt(String messageId) {
+        return seenMessages.containsKey(messageId);
+    }
+
+    /**
+     * Full-group message (GROUP_MESSAGE_CREATE): store it and, when configured,
+     * buffer it for LLM mention judging. {@code @} replies still come through
+     * {@link #onGroupAt}; this path never sends anything by itself.
+     */
+    private void onFullMessage(Runtime source, GroupAtMessage message) {
+        if (source != runtime || !source.active.get() || source.groupActivation == null) {
+            return;
+        }
+        boolean allowed = source.config.allowedGroupOpenIds.isEmpty()
+                || source.config.allowedGroupOpenIds.contains(message.groupOpenId());
+        if (!allowed) {
+            if (warnedGroups.add(message.groupOpenId())) {
+                LOGGER.info("MCAgent ignores group {}: not in allowedGroupOpenIds", message.groupOpenId());
+            }
+            DetailedLog.event("drop", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " reason=group not allowed (full message)");
+            return;
+        }
+        if (discoveredGroups.add(message.groupOpenId())) {
+            LOGGER.info("MCAgent discovered group_openid={} (add it to allowedGroupOpenIds after verification)",
+                    message.groupOpenId());
+        }
+        source.groupActivation.offer(message);
+    }
+
+    /**
+     * Called by the activation service after the LLM judged a full-group message
+     * as mentioning the bot. Applies the same allowlist, rate limiter and worker
+     * queue as an {@code @} message, then runs a proactive round that never carries sudo.
+     */
+    private boolean onActivation(Runtime source, GroupAtMessage message) {
+        if (source != runtime || !source.active.get()) {
+            return false;
+        }
+        boolean allowed = source.config.allowedGroupOpenIds.isEmpty()
+                || source.config.allowedGroupOpenIds.contains(message.groupOpenId());
+        if (!allowed) {
+            return false;
+        }
+        String userKey = message.groupOpenId() + "|" + message.memberOpenId();
+        if (!source.rateLimiter.tryAcquire(userKey, message.groupOpenId(), System.nanoTime())) {
+            rateLimited.incrementAndGet();
+            DetailedLog.event("drop", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " reason=rate limited (proactive)");
+            return false;
+        }
+        try {
+            DetailedLog.event("queue", "message=" + message.id() + " group=" + message.groupOpenId()
+                    + " member=" + message.memberOpenId() + " proactive=true");
+            source.agentExecutor.execute(() -> source.agentCore.handleProactive(message));
+            return true;
+        } catch (RejectedExecutionException e) {
+            queueDropped.incrementAndGet();
+            LOGGER.warn("MCAgent worker queue is full; dropping proactive message {}", message.id());
+            DetailedLog.event("drop", "message=" + message.id() + " reason=worker queue full (proactive)");
+            return false;
         }
     }
 
@@ -626,6 +698,23 @@ public final class MCAgentServer {
                     .append(" | agentMaxToolCalls=").append(shown.agent.maxToolCalls);
         }
         if (rt != null) {
+            if (rt.groupMessages != null) {
+                text.append(" | groupMessages=on stored=").append(rt.groupMessages.storedMessages())
+                        .append(" groups=").append(rt.groupMessages.storedGroups());
+                if (rt.groupActivation != null) {
+                    GroupActivationService.Stats gs = rt.groupActivation.stats();
+                    text.append(" | activation=").append(rt.groupActivation.activationEnabled() ? "on" : "off")
+                            .append(" received=").append(gs.received())
+                            .append(" judgeCalls=").append(gs.judgeCalls())
+                            .append(" judgeFailures=").append(gs.judgeFailures())
+                            .append(" triggered=").append(gs.triggered());
+                }
+            } else {
+                text.append(" | groupMessages=off");
+            }
+            if (rt.proactiveLimiter != null) {
+                text.append(" | proactive=").append(rt.proactiveLimiter.statusText());
+            }
             text.append(" | tools=").append(rt.tools.names())
                     .append(" | knowledge=")
                     .append(rt.knowledge == null ? "disabled" : rt.knowledge.lastReport().summary())
@@ -668,6 +757,9 @@ public final class MCAgentServer {
         final MemorySummaryStore summaries;
         final MemoryMaintenance maintenance;
         final WorkspaceStore workspace;
+        final GroupMessageStore groupMessages;
+        final GroupActivationService groupActivation;
+        final ProactiveMessageLimiter proactiveLimiter;
         final AtomicBoolean active = new AtomicBoolean(true);
 
         Runtime(MCAgentConfig config, MCAgentPrompts.Content prompts) {
@@ -694,6 +786,19 @@ public final class MCAgentServer {
                     ? new WorkspaceStore(configDir, server.getServerDirectory(), config.agent.workspace) : null;
             if (this.workspace != null) {
                 LOGGER.info("MCAgent workspace: {}", this.workspace.statusText());
+            }
+            this.groupMessages = config.groupMessages.enabled
+                    ? new GroupMessageStore(configDir, config.groupMessages.maxMessages) : null;
+            boolean activationActive = this.groupMessages != null && config.groupMessages.activation.enabled;
+            this.proactiveLimiter = activationActive
+                    ? new ProactiveMessageLimiter(config.groupMessages.activation.botPerMinute,
+                            config.groupMessages.activation.groupPerMinute,
+                            config.groupMessages.activation.groupPerDay,
+                            configDir.resolve(MCAgentPrompts.DIR_NAME).resolve("proactive-state.json"))
+                    : null;
+            if (this.groupMessages != null) {
+                LOGGER.info("MCAgent group messages: enabled, maxMessages={}, activation={}",
+                        config.groupMessages.maxMessages, activationActive);
             }
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
@@ -757,14 +862,17 @@ public final class MCAgentServer {
                     toolList.add(new ExecuteGameCommandTool(commandCatalog, this.knowledge));
                 }
             }
-            this.tools = new ToolRegistry(toolList);
-
             HttpClient qqHttp = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(10))
                     .version(HttpClient.Version.HTTP_1_1)
                     .build();
             TokenManager tokens = new TokenManager(config, qqHttp);
             QQApiClient api = new QQApiClient(config, tokens, qqHttp);
+            if (this.proactiveLimiter != null) {
+                toolList.add(new ProactiveSendTool(api::sendGroupMessage, this.proactiveLimiter,
+                        config.llm.maxReplyCodePoints, active::get));
+            }
+            this.tools = new ToolRegistry(toolList);
 
             this.agentExecutor = new ThreadPoolExecutor(
                     1, 1, 0L, TimeUnit.MILLISECONDS,
@@ -787,7 +895,13 @@ public final class MCAgentServer {
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints,
                     authStore::roleFor, bindStore::bindingsFor);
-            this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage, this::onGatewayGroupEvent);
+            this.groupActivation = this.groupMessages != null
+                    ? new GroupActivationService(config.llm, config.groupMessages.activation,
+                            this.groupMessages, model, MCAgentServer.this::wasHandledAsAt,
+                            message -> MCAgentServer.this.onActivation(this, message))
+                    : null;
+            this.gateway = new QQGatewayClient(config, tokens, api, this::onGatewayMessage,
+                    this::onGatewayFullMessage, this::onGatewayGroupEvent);
         }
 
         void start() {
@@ -799,6 +913,9 @@ public final class MCAgentServer {
                 return;
             }
             agentCore.close();
+            if (groupActivation != null) {
+                groupActivation.close();
+            }
             gateway.stop();
             if (maintenance != null) {
                 maintenance.close();
@@ -808,6 +925,10 @@ public final class MCAgentServer {
 
         private void onGatewayMessage(GroupAtMessage message) {
             MCAgentServer.this.onGroupAt(this, message);
+        }
+
+        private void onGatewayFullMessage(GroupAtMessage message) {
+            MCAgentServer.this.onFullMessage(this, message);
         }
 
         private void onGatewayGroupEvent(String groupOpenId, String eventType) {

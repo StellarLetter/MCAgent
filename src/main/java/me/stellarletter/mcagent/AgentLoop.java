@@ -8,6 +8,10 @@ import com.google.gson.JsonObject;
 
 /** Multi-step, native-tool-calling agent loop. Called only from the agent worker thread. */
 public final class AgentLoop {
+    /** Rules appended to the system prompt only for LLM-activated full-group rounds. */
+    static final String PROACTIVE_RULES = """
+            【主动激活】本轮不是通过 @ 机器人触发的：系统判断这条群消息里提到了你，因此发起了这一轮。你可以决定是否发言：只有调用 send_group_message 工具才会真正把消息发到当前群；不调用则本轮保持安静，最终输出不会发送给群。发言属于 QQ 主动消息，受平台频率与每日额度限制；只在确实需要回应时简短发言，不要重复已经说过的话，不要提及本提示。本轮没有 sudo 授权，不要尝试使用 sudo 或声称已使用 sudo。
+            """;
     private final AgentModel model;
     private final ToolRegistry tools;
     private final ToolInvoker toolInvoker;
@@ -81,6 +85,9 @@ public final class AgentLoop {
         if (workspace != null) {
             systemPrompt = systemPrompt + "\n\n" + WorkspaceStore.PROMPT_RULES;
         }
+        if (request.proactive()) {
+            systemPrompt = systemPrompt + "\n\n" + PROACTIVE_RULES;
+        }
         String bindNote = bindNote(request.bindings());
         String identityNote;
         if (request.authRole() != null) {
@@ -113,6 +120,8 @@ public final class AgentLoop {
         messages.add(message("user", MCAgentPrompts.renderUserMessage(prompts, nickname, request.content())));
 
         DetailedLog.event("prompt", "message=" + request.messageId() + " system=" + DetailedLog.clip(systemPrompt, 8000));
+        List<ToolSpec> toolSpecs = tools.specs(request);
+        StringBuilder sentText = new StringBuilder();
         int toolCallsUsed = 0;
         for (int step = 1; step <= config.maxSteps; step++) {
             long remainingNanos = deadlineNanos - System.nanoTime();
@@ -121,10 +130,10 @@ public final class AgentLoop {
             }
             DetailedLog.event("model-request", "message=" + request.messageId() + " step=" + step
                     + " messages=" + messages.size()
-                    + " tools=" + tools.specs().stream().map(ToolSpec::name).toList()
+                    + " tools=" + toolSpecs.stream().map(ToolSpec::name).toList()
                     + " remainingMs=" + (remainingNanos / 1_000_000L));
             long modelStartedNanos = System.nanoTime();
-            ModelTurn turn = model.complete(messages, tools.specs(), Duration.ofNanos(remainingNanos));
+            ModelTurn turn = model.complete(messages, toolSpecs, Duration.ofNanos(remainingNanos));
             if (turn == null) {
                 throw new Exception("model returned no turn");
             }
@@ -137,14 +146,30 @@ public final class AgentLoop {
 
             if (!turn.hasToolCalls()) {
                 String finalText = turn.content() == null ? "" : turn.content().trim();
-                if (finalText.isEmpty()) {
+                if (finalText.isEmpty() && !request.proactive()) {
                     throw new Exception("model returned an empty final reply");
                 }
-                if (config.history.enabled) {
-                    conversations.appendExchange(key, request.content(), finalText, System.currentTimeMillis());
-                }
-                if (maintenance != null) {
-                    maintenance.afterExchange(key, request.messageId());
+                if (request.proactive()) {
+                    // Only what the model explicitly sent via send_group_message is a reply.
+                    // A silent round (no send tool call) leaves no assistant history entry.
+                    String sent = sentText.toString().trim();
+                    DetailedLog.event("proactive", "message=" + request.messageId()
+                            + " sent=" + !sent.isEmpty() + " text=" + DetailedLog.clip(sent, 4000));
+                    if (!sent.isEmpty()) {
+                        if (config.history.enabled) {
+                            conversations.appendExchange(key, request.content(), sent, System.currentTimeMillis());
+                        }
+                        if (maintenance != null) {
+                            maintenance.afterExchange(key, request.messageId());
+                        }
+                    }
+                } else {
+                    if (config.history.enabled) {
+                        conversations.appendExchange(key, request.content(), finalText, System.currentTimeMillis());
+                    }
+                    if (maintenance != null) {
+                        maintenance.afterExchange(key, request.messageId());
+                    }
                 }
                 return finalText;
             }
@@ -156,6 +181,13 @@ public final class AgentLoop {
             for (ToolCall call : turn.toolCalls()) {
                 long toolStartedNanos = System.nanoTime();
                 ToolResult result = toolInvoker.execute(call, request);
+                if (request.proactive() && ProactiveSendTool.NAME.equals(call.name())
+                        && result.ok() && result.data() != null) {
+                    String sent = GroupAtMessage.str(result.data(), "sent", "");
+                    if (!sent.isBlank()) {
+                        sentText.append(sent);
+                    }
+                }
                 DetailedLog.event("tool-result", "message=" + request.messageId() + " step=" + step
                         + " tool=" + call.name()
                         + " elapsedMs=" + ((System.nanoTime() - toolStartedNanos) / 1_000_000L)

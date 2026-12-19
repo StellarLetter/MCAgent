@@ -1,6 +1,7 @@
 package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -117,7 +118,65 @@ class QQGatewayClientTest {
         }
     }
 
+    @Test
+    void receivesFullGroupMessageOnSeparateHandlerWithTimestamp() throws Exception {
+        webSocketServer = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        int wsPort = webSocketServer.getLocalPort();
+        AtomicReference<JsonObject> identify = new AtomicReference<>();
+        String fullEvent = "{\"op\":0,\"s\":2,\"t\":\"GROUP_MESSAGE_CREATE\",\"d\":{"
+                + "\"id\":\"full-message-id\",\"group_openid\":\"test-group-openid\","
+                + "\"content\":\"MCAgent 在吗 <@other-member>\","
+                + "\"timestamp\":\"2026-12-20T00:00:00+08:00\",\"author\":{"
+                + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}";
+        socketThread = new Thread(() -> serveOneWebSocket(wsPort, identify, fullEvent), "fake-qq-gateway-full");
+        socketThread.setDaemon(true);
+        socketThread.start();
+
+        httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        executor = Executors.newSingleThreadExecutor();
+        httpServer.setExecutor(executor);
+        httpServer.createContext("/app/getAppAccessToken", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            sendJson(exchange, "{\"access_token\":\"test-access-token\",\"expires_in\":7200}");
+        });
+        httpServer.createContext("/gateway", exchange ->
+                sendJson(exchange, "{\"url\":\"ws://127.0.0.1:" + wsPort + "/websocket\"}"));
+        httpServer.start();
+
+        MCAgentConfig config = new MCAgentConfig();
+        config.appId = "test-app";
+        config.appSecret = "test-secret";
+        config.tokenBase = "http://127.0.0.1:" + httpServer.getAddress().getPort();
+        config.apiBase = "http://127.0.0.1:" + httpServer.getAddress().getPort();
+        HttpClient http = HttpClient.newHttpClient();
+        TokenManager tokens = new TokenManager(config, http);
+        QQApiClient api = new QQApiClient(config, tokens, http);
+        CompletableFuture<GroupAtMessage> atReceived = new CompletableFuture<>();
+        CompletableFuture<GroupAtMessage> fullReceived = new CompletableFuture<>();
+        QQGatewayClient gateway = new QQGatewayClient(config, tokens, api,
+                atReceived::complete, fullReceived::complete, (group, event) -> { });
+        try {
+            gateway.start();
+            GroupAtMessage message = fullReceived.get(10, TimeUnit.SECONDS);
+
+            assertEquals("full-message-id", message.id());
+            assertEquals("test-group-openid", message.groupOpenId());
+            assertEquals("MCAgent 在吗 <@other-member>", message.content());
+            assertEquals("2026-12-20T00:00:00+08:00", message.timestamp());
+            assertFalse(atReceived.isDone());
+        } finally {
+            gateway.stop();
+        }
+    }
+
     private void serveOneWebSocket(int port, AtomicReference<JsonObject> identify) {
+        serveOneWebSocket(port, identify, "{\"op\":0,\"s\":2,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"d\":{"
+                + "\"id\":\"test-message-id\",\"group_openid\":\"test-group-openid\","
+                + "\"content\":\"在线几个人？\",\"author\":{"
+                + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}");
+    }
+
+    private void serveOneWebSocket(int port, AtomicReference<JsonObject> identify, String eventLine) {
         try (Socket socket = webSocketServer.accept()) {
             accepted = socket;
             socket.setSoTimeout(15_000);
@@ -152,10 +211,7 @@ class QQGatewayClientTest {
                 if (op == 2) {
                     identify.set(payload);
                     output.write(textFrame("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"test-session\",\"user\":{\"id\":\"bot\",\"username\":\"MCAgentTest\",\"bot\":true}}}"));
-                    output.write(textFrame("{\"op\":0,\"s\":2,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"d\":{"
-                            + "\"id\":\"test-message-id\",\"group_openid\":\"test-group-openid\","
-                            + "\"content\":\"在线几个人？\",\"author\":{"
-                            + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}"));
+                    output.write(textFrame(eventLine));
                     output.flush();
                 } else if (op == 1) {
                     output.write(textFrame("{\"op\":11}"));

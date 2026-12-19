@@ -16,6 +16,7 @@ class GroupAtMessageTest {
                   "id": "ROBOT1.0_msg",
                   "group_openid": "GROUP_OPENID",
                   "content": " 在线几个人？ ",
+                  "timestamp": "2026-12-20T00:00:00+08:00",
                   "author": {
                     "member_openid": "MEMBER_OPENID",
                     "member_nickname": "小明",
@@ -31,6 +32,7 @@ class GroupAtMessageTest {
         assertEquals("MEMBER_OPENID", message.memberOpenId());
         assertEquals("小明", message.nickname());
         assertEquals("在线几个人？", message.content());
+        assertEquals("2026-12-20T00:00:00+08:00", message.timestamp());
     }
 
     @Test
