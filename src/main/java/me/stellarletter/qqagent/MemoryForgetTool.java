@@ -5,7 +5,7 @@ import com.google.gson.JsonObject;
 
 /**
  * Deletes one memory the current speaker is allowed to edit: their own user
- * memory, or (for authenticated owner/admin) a group memory.
+ * memory, or a memory shared by the current group.
  */
 public final class MemoryForgetTool implements AgentTool {
     private final MemoryStore store;
@@ -32,8 +32,8 @@ public final class MemoryForgetTool implements AgentTool {
         schema.addProperty("additionalProperties", false);
         return new ToolSpec("memory_forget",
                 "删除一条记忆。用户要求“忘掉/不要记住……”，或记忆已过时且不再需要时调用；"
-                        + "只能删除当前发言者自己的个人记忆，或（已认证管理员）本群共享记忆。"
-                        + "先 memory_search 找到 id，删除后在回复里简短确认；不要删除别人的记忆。",
+                        + "你可以删除当前发言者的个人记忆，或本群共享记忆（同群成员可见）。"
+                        + "先 memory_search 找到 id，删除后在回复里简短确认。",
                 schema, false);
     }
 

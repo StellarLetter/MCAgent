@@ -1,6 +1,7 @@
 package me.stellarletter.qqagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,6 +74,38 @@ class MemoryMaintenanceTest {
         assertTrue(sent.get(0).get("content").getAsString().contains("JSON"));
         assertTrue(sent.get(1).get("content").getAsString().contains("我喜欢红石自动化"));
         assertTrue(maintenance.stats().contains("done=1"));
+    }
+
+    @Test
+    void modelCanUpdateDeleteAndAddGroupMemories() {
+        QQAgentConfig.Agent config = agentConfig();
+        MemoryStore memory = new MemoryStore(dir, config.memory);
+        MemorySummaryStore summaries = new MemorySummaryStore(dir, 500, 3600, 10);
+        ConversationStore conversations = new ConversationStore(true, 8, 600, 256);
+        AgentRequest request = new AgentRequest("msg-1", "group-1", "member-1", "nick", "hi");
+        String keepId = memory.save(request, "旧偏好", MemoryStore.Kind.PREFERENCE, 4, null, null).id();
+        String deleteId = memory.save(request, "该删掉", MemoryStore.Kind.NOTE, 1, null, null).id();
+        String content = "{\"summary\":\"摘要\",\"memories\":["
+                + "{\"op\":\"update\",\"id\":\"" + keepId + "\",\"text\":\"新偏好\",\"importance\":5},"
+                + "{\"op\":\"add\",\"scope\":\"group\",\"kind\":\"plan\",\"text\":\"全群约定\",\"importance\":4},"
+                + "{\"op\":\"delete\",\"id\":\"" + deleteId + "\"}]}";
+        MemoryMaintenance maintenance = new MemoryMaintenance(model(content, null), memory, summaries,
+                conversations, config);
+
+        maintenance.process(KEY, "msg-1", recent(), null,
+                memory.editableEntries("group-1", "member-1"));
+
+        List<String> userTexts = memory.entriesForUser("group-1", "member-1").stream()
+                .map(MemoryStore.Entry::text).toList();
+        assertTrue(userTexts.contains("新偏好"));
+        assertFalse(userTexts.contains("旧偏好"));
+        assertFalse(userTexts.contains("该删掉"));
+        assertTrue(memory.editableEntries("group-1", "member-1").stream()
+                .anyMatch(entry -> entry.scope() == MemoryStore.Scope.GROUP
+                        && entry.text().equals("全群约定")));
+        assertTrue(maintenance.stats().contains("added=1"));
+        assertTrue(maintenance.stats().contains("updated=1"));
+        assertTrue(maintenance.stats().contains("deleted=1"));
     }
 
     @Test
