@@ -3,6 +3,7 @@
 Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
+> 记忆功能方案（草案，未实现）：[docs/memory.md](docs/memory.md)
 
 ## 当前版本（0.6.2）
 
