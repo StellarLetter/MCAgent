@@ -39,7 +39,8 @@
       "list_players": true,
       "execute_game_command": true,
       "request_qq_auth": true,
-      "request_qq_bind": true
+      "request_qq_bind": true,
+      "workspace": true
     },
     "gameCommands": {
       "commands": [
@@ -109,6 +110,13 @@
         "dailyAddQuota": 5,
         "timeoutSeconds": 20
       }
+    },
+    "workspace": {
+      "rootDir": "qqagent/workspace",
+      "maxReadBytes": 16384,
+      "maxWriteBytes": 16384,
+      "maxFiles": 500,
+      "maxTotalBytes": 2097152
     }
   }
 }

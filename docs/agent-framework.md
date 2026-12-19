@@ -377,3 +377,11 @@ v0.2 的安全性依赖“工具面小”：
 - **风险边界**：一旦认证成功，该 QQ 用户可在每条 `/sudo` 消息中要求模型构造任意命令；没有逐命令审批、回滚、撤销命令或跨群身份。控制台管理员必须确认回执来自本人；不要把控制台/RCON 权限交给不可信的人。
 - **0.4.1/0.4.2 修复**：Fabric 命令 API 不接受任意 lambda 作为 `requires` 谓词，0.4.0 因此在服务端启动时中止；0.4.1 将 `CONSOLE_ONLY` 改用 `PermissionPredicates.custom`，并从 `PermissionContext.COMMAND_SOURCE_STACK` 取 `CommandSourceStack` 检查。0.4.1 在真实启动时又因 `StringArgumentType` 不是 26.4 的 `SerializableArgument` 中止；0.4.2 改用 `StringArgument.word()` / `StringArgument.getString()`。测试在 bootstrap 后注册 `/qqagent` 命令树、断言 Fabric 谓词类型，并验证参数可被 `SerializableArgument.castOrThrow` 接受。
 - **0.4.3 提示词**：未认证用户也会在系统提示末尾收到明确的未认证备注；默认系统提示要求模型以身份备注为准，不能依赖用户自称。已认证用户仍收到角色和本轮 sudo 状态。
+
+## 18. v0.9.0 增补：文件工作区
+
+- **工具面**：`agent.tools.workspace=true` 时注册 `workspace_list`、`workspace_read`、`workspace_write`、`workspace_edit`、`workspace_delete`；全部声明 `runsOnServerThread()=false`，由 agent worker 直接执行（不占 Minecraft 主线程），不提供 Shell、进程执行、网络或符号链接创建。
+- **作用域**：`scope=shared`（`config/qqagent/workspace/shared/`）任何 QQ 会话可读写，内容默认不可信；`scope=safe`（`config/qqagent/workspace/safe/`）仅控制台认证的 QQ owner/admin；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 且已认证可用。删除（`workspace_delete`）仅 sudo 可用，无论 scope；`/sudo` 收窄在服务器目录内。
+- **服务端强制**：权限只看 `AgentRequest.authRole()` 与 `sudo()`，不信任模型参数或聊天自称；`shared`/`safe` 拒绝 `..`、绝对路径、控制字符、非法文件名，按真实路径校验根目录归属并拒绝符号链接逃逸；`any` 规范化后必须仍在服务器根目录内。
+- **文本与限额**：UTF-8 文本，拒绝二进制/非普通文件；默认单文件读写 16 KiB；`shared`/`safe` 各自限制文件数 500、总大小 2 MiB；`agent.workspace` 配置根目录与限额，`/qqagent reload` 生效。
+- **提示词**：`AgentLoop` 在记忆块之后、系统身份备注之前追加工作区规则块；身份备注写明本轮可用 scope（未认证仅 shared；认证 owner/admin 无 sudo 可用 shared/safe；sudo 可用 shared/safe/any 并可删除）。旧 `system-prompt.txt` 无需修改即可获得规则块；默认提示词与工具说明同步补充。

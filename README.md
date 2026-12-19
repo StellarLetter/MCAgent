@@ -4,9 +4,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 > 记忆功能（0.8.0 已实现）：[docs/memory.md](docs/memory.md)
+> 文件工作区（0.9.0 已实现）：[docs/workspace.md](docs/workspace.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENT.md](AGENT.md)
 
-## 当前版本（0.8.0）
+## 当前版本（0.9.0）
 
 - 独立 QQ 官方机器人，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
@@ -16,7 +17,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - **`execute_game_command`**：执行 `config/qqagent.json` 中 `agent.gameCommands.commands` 白名单里的 Minecraft 指令；工具默认不启用，且不能执行白名单外的命令；
 - **QQ 自助认证**：用户 @ 机器人明确请求认证时，`request_qq_auth` 生成回执号；只有服务端控制台/RCON 执行 `/qqagent auth <回执号> [owner|admin]` 才生效，与游戏内玩家/OP 身份独立；
 - **QQ 绑定游戏账号**：用户 @ 机器人明确请求绑定时，`request_qq_bind` 生成回执号；由需要绑定的玩家**本人在游戏内**执行 `/qqagent bind <回执号>`（普通玩家即可，无需 OP）完成绑定，每个 QQ 可绑多个游戏账号、每个游戏账号只能绑一个 QQ；绑定只关联身份，不授予 OP/sudo 或任何游戏权限；
-- **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令；未认证用户会被直接拒绝；
+- **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令，并使用文件工具的 `scope=any`（服务器目录内任意文件）与 `workspace_delete`；未认证用户会被直接拒绝；
+- **文件工作区（0.9.0）**：`workspace_list` / `workspace_read` / `workspace_write` / `workspace_edit` / `workspace_delete` 五个工具。`scope=shared`（`config/qqagent/workspace/shared/`）任何 QQ 会话可读写，内容来自群友、默认不可信；`scope=safe`（`config/qqagent/workspace/safe/`）仅服务端认证的 QQ owner/admin 可读写；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 可用；删除仅 `/sudo` 可用。文本 UTF-8、大小与配额限制、拒绝路径穿越与符号链接逃逸；详见 [docs/workspace.md](docs/workspace.md)。
 - **渐进式披露知识库**：`config/qqagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/qqagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
 - 系统提示词和用户消息模板独立为 `config/qqagent/system-prompt.txt`、`config/qqagent/user-message.txt`；修改后 `/qqagent reload` 生效；
 - 认证记录持久化在 `config/qqagent/auth.json`，绑定记录持久化在 `config/qqagent/bindings.json`；待处理回执只在内存、10 分钟过期；
@@ -93,7 +95,8 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
       "list_players": true,
       "execute_game_command": false,
       "request_qq_auth": true,
-      "request_qq_bind": true
+      "request_qq_bind": true,
+      "workspace": false
     },
     "gameCommands": {
       "commands": [
@@ -151,6 +154,13 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
         "dailyAddQuota": 5,
         "timeoutSeconds": 20
       }
+    },
+    "workspace": {
+      "rootDir": "qqagent/workspace",
+      "maxReadBytes": 16384,
+      "maxWriteBytes": 16384,
+      "maxFiles": 500,
+      "maxTotalBytes": 2097152
     }
   }
 }
@@ -167,11 +177,12 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
 - `llm.disableThinking`：为 `true` 时请求体附加 `"thinking": {"type": "disabled"}`（DeepSeek 推理模型可用；2026-12-18 实测 `deepseek-flash` 有效，响应里不再有 `reasoning_content`）。默认 `false`，避免其他 OpenAI 兼容服务因未知字段报错；使用 `deepseek-flash` 时建议开启。开启时不会再发送 `reasoning_effort`（以关闭思考为准）。
 - `llm.reasoningEffort`：思考强度/推理强度，空字符串（默认）表示不发送该字段、由服务商决定（DeepSeek `deepseek-flash` 默认开启思考且 effort=high）。可选值（大小写不敏感，去掉首尾空白后）：`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`ultra`、`max`；其他值按未设置处理（空字符串，不发送该字段）。`disableThinking=true` 时不发送该字段。DeepSeek 官方映射：`minimal`→low，`medium`/`xhigh`→high，`ultra`→max；`none` 表示关闭思考。API 字段为 OpenAI 兼容的 `reasoning_effort`。
 - `llm.maxReplyCodePoints`：单条 QQ 回复的最大码点数（默认 160，范围 40–1000）。超长回复会按句末（。！？；…等）→ 逗号/顿号/空格 → 硬切的优先级拆成多条被动回复，`msg_seq` 依次为 1..5；超过 5 条的部分省略，最后一条以 `…（后续内容过长，已省略）` 结尾。
-- `agent.detailedLog` / `agent.detailedLogFile`：详细日志开关（默认 true）与文件路径（默认 `logs/qqagent-detailed.log`，相对服务端目录；绝对路径也接受）。详细日志每行一条事件，带时间、线程和类别（`receive`/`request`/`prompt`/`model-request`/`llm-request`/`llm-response`/`tool-result`/`reply`/`reply-sent`/`drop`/`error` 等），记录 QQ 消息文本、系统提示词、模型请求摘要与原始回复（含 reasoning 与 usage）、工具参数/结果、回复分段与发送结果；多行内容以 `\n` 转义在同一行。文件超过 8 MB 时下次打开会滚动为 `<文件名>.1`。开启后 `reload` 立即切换（config 重新读取后调用），关闭后不再写入。**注意：该文件含 QQ 消息与模型文本，属于调试数据，不要公开分享；appSecret、API key、access token 不会写入。**
+- `agent.detailedLog` / `agent.detailedLogFile`：详细日志开关（默认 true）与文件路径（默认 `logs/qqagent-detailed.log`，相对服务端目录；绝对路径也接受）。详细日志每行一条事件，带时间、线程和类别（`receive`/`request`/`prompt`/`model-request`/`llm-request`/`llm-response`/`tool-result`/`reply`/`reply-sent`/`drop`/`error` 等），记录 QQ 消息文本、系统提示词、模型请求摘要与原始回复（含 reasoning 与 usage）、工具参数/结果、回复分段与发送结果；多行内容以 `\n` 转义在同一行。文件超过 8 MB 时下次打开会滚动为 `<文件名>.1`。开启后 `reload` 立即切换（config 重新读取后调用），关闭后不再写入。**注意：该文件含 QQ 消息与模型文本，属于调试数据，不要公开分享；开启文件工具后，工具参数/结果中的文件内容也会写入详细日志；appSecret、API key、access token 不会写入。**
 - 旧的 v0.1 配置缺少 `agent` 段时会自动使用默认值；`agent.maxSteps` 等会被限制在安全范围内。
 - `agent.tools.request_qq_auth` 默认 `true`，用于生成认证回执；即使关闭，已保存的认证角色仍可用于 `/sudo`。批准认证只能走仅控制台的 `/qqagent auth`。
 - `agent.tools.request_qq_bind` 默认 `true`，用于生成 QQ 绑定回执；即使关闭，已保存的绑定仍会生效并注入每轮身份备注。批准绑定只能由游戏内玩家本人执行 `/qqagent bind`。
 - 配置文件含密钥，**不要提交到 git**；`config/qqagent/auth.json` 包含 QQ openid/角色，`config/qqagent/bindings.json` 包含 QQ openid 与游戏账号 UUID/名字，都不要提交。
+- `agent.tools.workspace`（默认 `false`）：开启后注册 `workspace_list`、`workspace_read`、`workspace_write`、`workspace_edit`、`workspace_delete`。`agent.workspace`：`rootDir`（默认 `qqagent/workspace`，相对 `config/`，最终解析后必须位于服务器目录内，否则退回 `config/qqagent/workspace`）、`maxReadBytes`/`maxWriteBytes`（单文件读写上限，默认 16384，范围 256–65536 / 128–65536）、`maxFiles`/`maxTotalBytes`（shared 与 safe 各自的工作区文件数与总大小上限，默认 500 / 2097152；`maxTotalBytes` 不小于 `maxWriteBytes`）。`/qqagent reload` 生效。`scope=any` 与删除权限只认本轮的服务器端 `AgentRequest.sudo()` 与认证角色，与配置无关。
 - `agent.memory`：记忆功能配置，全部有默认值（旧配置缺少该段时按默认值启用：用户记忆、群共享记忆、会话持久化、后台维护都开启）。`enabled=false` 时不注册 `memory_*` 工具、不注入记忆块、不持久化会话，已有记忆文件保留；`core.maxEntries/maxChars` 控制每轮个人核心记忆的条数/字数（群记忆用 `maxGroupEntries/maxGroupChars`）；`search.maxResults` 控制 `memory_search` 默认条数（1–20）；`limits` 控制每条正文长度、每用户/每群/全局条目上限（超限拒绝新写入而非淘汰旧条目；`maxTotalEntries` 自动不小于每用户/每群上限）；`session.persist/ttlSeconds` 控制 L2 会话记忆是否落盘及 TTL（60–604800 秒）；`group.enabled` 控制群共享记忆（默认 `true`；写入仍只限已认证 owner/admin）；`background` 控制后台摘要/抽取：`everyMessages` 为触发间隔消息数（2–20，一次问答 2 条消息）、`summarize/extract` 分别开关摘要与候选事实抽取、`maxSummaryChars`、`summaryTtlSeconds`、`maxCandidates`（1–5）、`dailyAddQuota`（每用户每日自动新增上限，0–20）、`timeoutSeconds`。数值超范围会被夹取。
 - 记忆数据位于 `config/qqagent/memory/`：`memories.json`（长期记忆）、`sessions.json`（持久化会话）、`summaries.json`（会话摘要）；损坏的 `memories.json`/`sessions.json` 会被改名为 `*.corrupt-<时间戳>` 并以空数据继续，不会让 bot 离线。这些文件含 QQ openid、对话摘要与用户事实，**不要提交或公开分享**；清理记忆不会自动清理 `logs/qqagent-detailed.log`。后台维护每次调用同一 LLM（无工具），会增加 token 成本；不需要时设 `background.enabled=false` 或对应开关为 `false`。
 
@@ -204,6 +215,32 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群 @ 助手：
   - `/qqagent memory reload`（只重读记忆/摘要文件，不重连网关）、`/qqagent memory clear-sessions`（清空会话记忆与摘要，保留长期记忆）。
 - **隐私**：`config/qqagent/memory/` 下文件含 QQ openid、用户事实与会话摘要；`logs/qqagent-detailed.log` 还包含消息全文。都不要提交/公开分享；管理员清理记忆不会自动清理详细日志。
 - 已有部署的 `config/qqagent/system-prompt.txt` 不会自动获得新的记忆说明；服务端在 `agent.memory.enabled=true` 时会始终追加完整的记忆规则块与数据，因此旧提示词文件也能正常使用工具。想在新部署的默认提示词里保留一行说明可参考 `QQAgentPrompts` 的默认内容。
+
+### 文件工作区（0.9.0）
+
+QQAgent 定位为服务器的辅助管理员：在授权范围内可以直接读写、整理服务器文件，按当前身份、服务器规则和上下文自行判断合适的操作方式。文件工具在 `agent.tools.workspace=true` 时注册，详细设计见 [docs/workspace.md](docs/workspace.md)。
+
+| `scope` | 谁能用 | 位置/范围 |
+|---|---|---|
+| `shared` | 任何 QQ 会话（含未认证） | `config/qqagent/workspace/shared/`；跨群、跨会话共享；内容来自群友，默认按不可信数据处理 |
+| `safe` | 仅 `/qqagent auth` 认证的 `owner` / `admin`（本轮无需 `/sudo`） | `config/qqagent/workspace/safe/` |
+| `any` | 仅本轮系统备注写明 `sudo 授权=已使用` 的认证用户 | 无视工作区，读写**服务器目录内**任意文件（绝对路径或相对服务器根目录）；不能越出服务器目录 |
+
+工具：
+
+- `workspace_list(scope, path?)`：列目录（名称、类型、大小），最多返回 200 项；
+- `workspace_read(scope, path)`：读 UTF-8 文本文件，默认上限 16 KiB；拒绝二进制（含 NUL/非法 UTF-8）和非普通文件；
+- `workspace_write(scope, path, content, overwrite?)`：创建/覆盖文本文件，父目录自动创建；覆盖已有文件必须 `overwrite=true`；
+- `workspace_edit(scope, path, old_text, new_text, replace_all?)`：精确替换；`old_text` 出现多次且未 `replace_all=true` 时拒绝；
+- `workspace_delete(scope, path, recursive?)`：**仅 `/sudo` 轮次可用**（无论 scope 是什么，服务端都要求本轮 sudo 授权）；非空目录需 `recursive=true`；不能删工作区根/服务器根；不跟随符号链接。
+
+安全与限制：
+
+- 作用域和删除权限完全由服务端根据 `AgentRequest.authRole()`/`sudo()` 判定，模型参数、聊天自称或文件内容都不能提权。sudo 只影响当前这条带 `/sudo` 的消息。
+- `shared`/`safe` 路径必须是相对路径：拒绝 `..`、绝对路径、控制字符、Windows 非法字符/保留名，并解析真实路径确认仍在工作区根内（符号链接不能逃逸）；`any` 必须解析后位于服务器目录内。
+- 写入采用同目录临时文件 + 原子移动；`shared`/`safe` 分别受 `maxFiles`/`maxTotalBytes` 限制；`any`（sudo）不限配额。
+- 文件内容会进入模型上下文、QQ 回复和详细日志（`logs/qqagent-detailed.log` 的 tool 参数/结果包含内容），不要把共享工作区当作保密位置；普通日志只记录操作、scope、路径、字节数、消息 id 与角色，不记录内容。
+- 服务端在系统提示中追加工作区规则块（位于知识库、记忆块之后，系统身份备注之前），身份备注写明本轮可用的 scope；旧提示词文件无需修改即可使用工具。
 
 ### 知识库（渐进式披露）
 
@@ -298,7 +335,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/QQAgent-0.8.0.jar`。
+产物：`build/libs/QQAgent-0.9.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `QQAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -310,8 +347,8 @@ cd D:\COSMOS\SMP\mods\QQAgent
 1. QQ 网关发来 `GROUP_AT_MESSAGE_CREATE`；
 2. 检查群白名单（留空则接受并记录 openid）、按 `msg_id` 去重；
 3. 限流通过后投递到容量 32 的单线程队列 `QQAgent-Worker`；队列满/限流丢弃并计数；
-4. AgentLoop 组装系统提示（基础提示词 + 知识库目录 + 记忆规则/核心记忆/群记忆/会话摘要 + 最后的系统身份备注）和同用户短期上下文，连同当前消息交给模型，模型可返回原生 `tool_calls`；
-5. ToolExecutor 校验参数；需要游戏状态的工具放到 server thread 执行（单次超时 2 秒），`memory_*` 工具声明 `runsOnServerThread()=false` 在 agent worker 上直接执行；把 JSON 工具结果作为 role:"tool" 消息回给模型；最多 4 步/4 次工具调用；
+4. AgentLoop 组装系统提示（基础提示词 + 知识库目录 + 记忆规则/核心记忆/群记忆/会话摘要 + 文件工作区规则 + 最后的系统身份备注）和同用户短期上下文，连同当前消息交给模型，模型可返回原生 `tool_calls`；
+5. ToolExecutor 校验参数；需要游戏状态的工具放到 server thread 执行（单次超时 2 秒），`memory_*` 与 `workspace_*` 工具声明 `runsOnServerThread()=false` 在 agent worker 上直接执行；把 JSON 工具结果作为 role:"tool" 消息回给模型；最多 4 步/4 次工具调用；
 6. 模型给出最终文本后，清洗（颜色码/控制字符/URL）并按 `llm.maxReplyCodePoints` 拆成最多 5 条（句末优先，`msg_seq=1..N`），以 `POST /v2/groups/{group_openid}/messages` + `msg_id` 被动回复；超过 5 条的部分省略并在最后一条标出 `…（后续内容过长，已省略）`；
 7. 最终文本与用户输入写入会话记忆（L1；开启持久化时写 `sessions.json`）；每累计 4 条消息，`QQAgent-Memory` 后台线程按需调用模型更新摘要和候选记忆，结果不阻塞、不影响本条回复；
 8. 模型调用、解析、工具或超时出错时回复保守的“助手暂时不可用，请稍后再试。”，不会编造服务器数据。
@@ -320,14 +357,15 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 线程与安全边界
 
-- `QQAgent-Worker`：单线程、有界队列 32，只运行 Agent/LLM 逻辑与 `memory_*` 工具；重载时 shut down。
+- `QQAgent-Worker`：单线程、有界队列 32，只运行 Agent/LLM 逻辑与 `memory_*`、`workspace_*` 等不碰游戏状态的工具；重载时 shut down。
 - `QQAgent-Memory`：独立的低优先级单线程（队列 64），只做后台摘要/候选记忆抽取的模型调用与写盘；不阻塞正常工作线程，重载/停服时关闭。
 - `QQAgent-Gateway`：连接/心跳/重连调度。
 - `QQAgent-Send`：串行发送 WebSocket 帧，避免 JDK WebSocket 并发 send。
 - `QQAgent-Lifecycle`：启动/重载/关闭 runtime；`/qqagent reload` 不占用服务器主线程。
 - Minecraft 主线程：仅执行需要游戏状态的工具（读取玩家列表/TPS、执行已授权游戏指令等）；工具必须快，不能等待模型或网络。记忆工具不经过主线程。
 - 入口只处理 `GROUP_AT_MESSAGE_CREATE`，不处理群全量消息或 C2C。
-- 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。没有文件、Shell、任意网络工具。
+- 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。
+- 文件工具（`agent.tools.workspace=true`）只在服务端判定允许的范围内工作：`shared` 任何会话可读写（内容不可信），`safe` 仅已认证 owner/admin，`scope=any` 和删除仅本轮 `/sudo` 可用；`any` 限服务器目录内。没有 Shell、任意网络、进程执行或符号链接创建工具；文件工具不占 Minecraft 主线程。
 - `request_qq_auth` 只生成待批准回执，不能自行授予角色；批准路径是仅控制台/RCON 的 `/qqagent auth`。认证文件 `config/qqagent/auth.json` 保存 QQ 组/成员 openid 与角色，和 Minecraft OP/玩家身份无关。
 - `request_qq_bind` 只生成待批准回执，不能自行绑定；批准路径是玩家本人在游戏内执行的 `/qqagent bind`（仅真实玩家，无需 OP；控制台/命令方块不行）。绑定文件 `config/qqagent/bindings.json` 保存 QQ 组/成员 openid 与游戏账号 UUID/名字，不授予任何游戏权限；一个游戏账号只能绑定一个 QQ 身份，一个 QQ 身份可绑定多个游戏账号。
 - `AgentModel` 保留并原样回放 assistant tool-call 消息（含可能的 reasoning 字段），工具结果最多回填到模型，不单独发 QQ。
@@ -366,6 +404,7 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - v0.5.0 已通过 `gradlew.bat test`（69 个测试）并构建；服务端命令树注册和知识库工具的实际运行尚未在重启后的 26.4 服务端上验证（本地测试服是共享资源，不擅自重启）。v0.4.3 的旧联调状态：控制台认证、`/sudo` 白名单外执行以及 0.3.0 的提示词 reload/execute_game_command 真机执行仍待验证。
 - v0.6.0 已通过 `gradlew.bat test`（78 个测试）并构建；QQ 绑定（`request_qq_bind` 工具、游戏内 `/qqagent bind` 无需 OP、身份备注中的绑定信息）尚待重启后的 26.4 服务端与真实 QQ 群联调验证。
 - v0.6.2（2026-12-18）：配置项补齐：`llm.maxOutputTokens`（即 `max_tokens`）、`llm.disableThinking`（思考开关）、`llm.reasoningEffort`（思考强度，原样发送 OpenAI 兼容的 `reasoning_effort`，支持 none/minimal/low/medium/high/xhigh/ultra/max；空=不发送；`disableThinking=true` 时不发送 effort）。DeepSeek 官方文档（[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)）载明 `deepseek-flash` 默认开启思考、effort 默认 high，映射 minimal→low、medium/xhigh→high、ultra→max、none=关闭；本机实测 `reasoning_effort:"none"` 可关闭思考。93 个测试通过（新增 reasoningEffort 请求体/优先级/归一化测试）。
+- v0.9.0（2026-12-19）：文件工作区（shared 任何会话可读写、safe 仅认证 owner/admin、scope=any 仅 sudo 且限服务器目录内；删除仅 sudo）。新增 `WorkspaceStore` 与 `workspace_list`/`workspace_read`/`workspace_write`/`workspace_edit`/`workspace_delete` 五个工具（`runsOnServerThread()=false`，在 agent worker 执行）；路径真实路径校验与符号链接防逃逸、UTF-8 文本限制、大小/文件数/总大小配额、原子写；`agent.tools.workspace` 默认 `false`、新增 `agent.workspace` 配置；系统提示追加工作区规则块（知识库/记忆之后、身份备注之前），身份备注写明本轮可用 scope。`gradlew.bat test` **135 个测试通过**（新增 WorkspaceStore 读写/作用域/路径穿越/符号链接/配额/文本校验/删除，五工具 schema 与授权，配置默认与夹取，AgentLoop 规则块位置等）。实际服务端加载与真实 QQ 联调待重启后验证。
 - v0.8.0（2026-12-19）：记忆功能（0.7.0 MVP 与 0.8.0 扩展一起实现，跳过方案中标记“可选”的内容）。L1 沿用现有会话；L2 会话持久化到 `config/qqagent/memory/sessions.json`（默认 24h TTL，`reload`/重启恢复）；L3 长期记忆 `memories.json`（用户作用域 + 默认启用的群共享作用域、去重、上限、损坏备份、原子写），工具 `memory_save`/`memory_search`/`memory_forget` 走 `runsOnServerThread()=false` 不进主线程；系统提示依次追加知识库目录、记忆规则/核心记忆/群记忆/会话摘要、最后的系统身份备注；`QQAgent-Memory` 后台线程每 4 条消息做一次滚动摘要 + 候选记忆抽取（JSON、每日配额、不自动删除）；`/qqagent memory`、`list`、`forget`、`purge`、`reload`、`clear-sessions`；`agent.memory` 配置与示例已更新。`gradlew.bat test` **119 个测试通过**（新增 `MemoryStore` 作用域/上限/去重/重载/损坏恢复/按身份清理、三工具作用域、会话与摘要持久化、配置默认与夹取、命令树参数、AgentLoop 记忆块位置、非主线程工具执行、后台摘要/抽取 JSON 与配额、按玩家名反查绑定等）。jar 版本 0.8.0；已删除 localtest 的旧 `QQAgent-0.6.2.jar` 并把 `QQAgent-0.8.0.jar` 同步到 `server/26.4-fabric-localtest/mods/`（服务器未在运行，未重启）；**需重启本地测试服加载，真实 QQ 群联调待重启后验证**。
 - v0.6.1（2026-12-18）：修复回复被截断/丢失。① `deepseek-flash` 是思考模型，`reasoning_content` 的 token 也计入 `max_tokens`（实测 512 时一次简单问答的推理就占 136 token，正文会被截断；预算耗尽时正文为空，最终回复落到“助手暂时不可用”，即 `/sudo` 执行成功但回复丢失的现象）。新增 `llm.maxOutputTokens`（默认 2048）与 `llm.disableThinking`（请求附加 `thinking:{"type":"disabled"}`，实测 `deepseek-flash` 有效、不再返回 reasoning），并对 `finish_reason=length` 记警告、非空正文补 `…`、空正文报错提示。② 最终回复清洗后不再无声截断，改为按句末/逗号/空格边界拆成最多 5 条被动回复（`msg_seq` 1..5），仍超出时最后一条以 `…（后续内容过长，已省略）` 结尾。③ 新增 `agent.detailedLog` / `agent.detailedLogFile`（默认开启，`logs/qqagent-detailed.log`）详细日志文件：记录消息文本、提示词、模型请求/响应（usage、reasoning、finish_reason）、工具参数/结果、回复分段与发送结果、丢弃/错误。`gradlew.bat test` 89 个测试通过；0.6.1 jar 已同步到 localtest mods（旧 0.6.0 已删），**需重启服务端加载**；localtest `config/qqagent.json` 已加 `maxOutputTokens: 2048`、`disableThinking: true`、`detailedLog: true`。
 - 写这份文档时，本地测试配置已启用 `execute_game_command`、`request_qq_auth`（`request_qq_bind` 未显式写入配置，按默认 `true` 生效），白名单初始只有 `list`、`time_query`（26.4 的 `time query` 子参数已从 `daytime` 改为 `time`，配置示例已更新为 `time query time`）；`say` 等示例在 `examples/qqagent.example.json` 中，需你确认后加入。没有生成/批准任何认证或绑定记录，`auth.json`、`bindings.json` 初始不存在。
@@ -385,6 +424,8 @@ cd D:\COSMOS\SMP\mods\QQAgent
 - 后台摘要/自动抽取会额外调用模型（默认每个用户每 4 条消息约一次），可能写入噪声或产生额外 token 成本；`agent.memory.background.enabled=false` 或关闭 `summarize`/`extract` 可省成本；自动抽取只做新增/去重，不自动更新或删除旧记忆；后台任务在 `reload`/停服时可能被中断丢弃；
 - 群共享记忆默认开启，但只有已认证 owner/admin 可通过模型写入；普通成员想让群记住的事需管理员来写，或先存为个人记忆；
 - 管理命令 `memory list` 会显示记忆正文与 QQ openid，需管理员权限；记忆文件、会话文件、摘要文件与详细日志都含用户数据，注意文件权限与清理；损坏文件会被备份为 `*.corrupt-<时间戳>` 并以空数据继续，不会自动恢复损坏内容。
-- 知识库是人工维护的本地文件，模型没有写入/联网抓取工具；内容会随 Minecraft/mod 版本变化，需管理员定期对照 Wiki/README/Modrinth 更新。`requireReadBeforeCommand` 开启时，`mc-commands` 缺少某指令根会让该指令一律无法执行（包括 sudo），这是有意的安全默认；新增 mod/白名单指令时必须同步补 `.md` 条目。自动热重载有 1 秒节流，写文件过程中可能短暂读到半更新内容；生产环境建议改完文件后执行 `/qqagent kb reload` 并看警告。服务器规则条目尚未定稿，未加入默认 `server` 知识库。
+- 文件工具只处理 UTF-8 文本（不支持二进制/大文件）；`shared`/`safe` 拒绝符号链接，`any` 也按真实路径校验必须在服务器目录内；没有重命名/复制/移动工具；
+- `/sudo` 轮次的 `scope=any` 能读写（并删除）服务器目录内任意文件，包括 `config/`、mods、世界数据与 QQAgent 自己的认证/知识库文件；`/sudo` 是强授权，请只授予可信 QQ 账号。文件内容会进入模型上下文与详细日志，敏感文件内容可能被模型输出到群里；
+- 知识库是人工维护的本地文件，也可以通过 `/sudo` 的文件工具改写（普通会话只能访问 `shared`/`safe` 工作区）；内容会随 Minecraft/mod 版本变化，需管理员定期对照 Wiki/README/Modrinth 更新。`requireReadBeforeCommand` 开启时，`mc-commands` 缺少某指令根会让该指令一律无法执行（包括 sudo），这是有意的安全默认；新增 mod/白名单指令时必须同步补 `.md` 条目。自动热重载有 1 秒节流，写文件过程中可能短暂读到半更新内容；生产环境建议改完文件后执行 `/qqagent kb reload` 并看警告。服务器规则条目尚未定稿，未加入默认 `server` 知识库。
 
 参考研究：[服务端mod实现QQ机器人可行性研究](../../docs/服务端mod实现QQ机器人可行性研究.md)。本 mod 使用 MIT 许可证。

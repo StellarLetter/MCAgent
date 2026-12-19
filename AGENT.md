@@ -4,6 +4,8 @@ QQAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群 @ 助手。设计文档
 
 ## 1. 修改流程：先 fork，完成后合并
 
+**修改前先给方案和编辑范围（2026-12-19 用户新增规范）**：任何对 QQAgent 代码、文档、配置或知识库的修改，动手前先向用户给出方案和编辑范围（要改哪些文件、怎么改、影响什么），得到确认后再实施；只读调研和回答不受限。
+
 **任何改动都不得直接在主工作区（master）进行。** 每个会话/任务从 master 切出独立分支和工作树（git worktree），在独立目录里工作；完成后 rebase、合并回 master，再清理。
 
 ```powershell
@@ -79,7 +81,8 @@ cd D:\COSMOS\SMP\mods\QQAgent
 
 ## 5. 其他约定
 
-- 线程边界：模型/QQ 网络不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `QQAgent-Memory` 上进行。
+- 线程边界：模型/QQ 网络不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆与文件工作区工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `QQAgent-Memory` 上进行。
+- 文件工作区（2026-12-19）：`shared` 任意会话可读写（内容默认不可信）、`safe` 仅认证 owner/admin、`scope=any` 与 `workspace_delete` 仅本轮 sudo 可用且限服务器目录内；权限只由服务端 `AgentRequest.authRole()/sudo()` 判定，不要改成信任模型参数或聊天自称。
 - 记忆不是权限：认证、绑定、`/sudo` 只由 `QQAuthStore` / `QQBindStore` / 服务端判定；不要把 `MemoryStore` 接入这些判断。
 - 隐私：`config/qqagent/memory/` 下含 QQ openid、对话摘要与用户事实；`logs/qqagent-detailed.log` 含消息全文。两者都是运行数据，不进 git、不公开分享。
 - 配置文件含密钥（`config/qqagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
