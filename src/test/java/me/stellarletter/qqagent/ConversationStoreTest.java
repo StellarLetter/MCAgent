@@ -3,7 +3,10 @@ package me.stellarletter.qqagent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ConversationStoreTest {
     private static final ConversationStore.Key KEY = new ConversationStore.Key("group", "member-1");
@@ -42,5 +45,21 @@ class ConversationStoreTest {
         ConversationStore.Key third = new ConversationStore.Key("group", "member-3");
         store.appendExchange(third, "u5", "a5", 3000);
         assertEquals(2, store.size());
+    }
+
+    @Test
+    void persistedSessionsSurviveReloadAndRespectTtl(@TempDir Path dir) {
+        Path file = dir.resolve(ConversationStore.FILE_NAME);
+        long now = System.currentTimeMillis();
+        ConversationStore store = new ConversationStore(true, 8, 86400, 256, file);
+        store.appendExchange(KEY, "u1", "a1", now);
+        assertTrue(store.persisted());
+
+        ConversationStore reloaded = new ConversationStore(true, 8, 86400, 256, file);
+        assertEquals(2, reloaded.recent(KEY, now + 1000).size());
+        assertEquals("u1", reloaded.recent(KEY, now + 1000).get(0).content());
+
+        ConversationStore shortTtl = new ConversationStore(true, 8, 60, 256, file);
+        assertTrue(shortTtl.recent(KEY, now + 61_000).isEmpty());
     }
 }
