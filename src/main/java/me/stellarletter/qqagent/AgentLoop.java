@@ -15,6 +15,9 @@ public final class AgentLoop {
     private final QQAgentConfig.Agent config;
     private final QQAgentPrompts.Content prompts;
     private final KnowledgeBaseStore knowledge;
+    private final MemoryStore memory;
+    private final MemorySummaryStore summaries;
+    private final MemoryMaintenance maintenance;
 
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
@@ -25,6 +28,13 @@ public final class AgentLoop {
     public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
                      ConversationStore conversations, QQAgentConfig.Agent config,
                      QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge) {
+        this(model, tools, toolInvoker, conversations, config, prompts, knowledge, null, null, null);
+    }
+
+    public AgentLoop(AgentModel model, ToolRegistry tools, ToolInvoker toolInvoker,
+                     ConversationStore conversations, QQAgentConfig.Agent config,
+                     QQAgentPrompts.Content prompts, KnowledgeBaseStore knowledge,
+                     MemoryStore memory, MemorySummaryStore summaries, MemoryMaintenance maintenance) {
         this.model = model;
         this.tools = tools;
         this.toolInvoker = toolInvoker;
@@ -32,6 +42,9 @@ public final class AgentLoop {
         this.config = config;
         this.prompts = prompts;
         this.knowledge = knowledge;
+        this.memory = memory;
+        this.summaries = summaries;
+        this.maintenance = maintenance;
     }
 
     public String run(AgentRequest request) throws Exception {
@@ -43,6 +56,16 @@ public final class AgentLoop {
         if (knowledge != null) {
             knowledge.refreshIfChanged();
             systemPrompt = systemPrompt + "\n\n" + knowledge.promptCatalog();
+        }
+        if (memory != null) {
+            String summary = null;
+            if (summaries != null) {
+                summary = summaries.textFor(key, System.currentTimeMillis());
+            }
+            String memoryBlock = memory.renderPromptBlock(request, summary);
+            if (!memoryBlock.isBlank()) {
+                systemPrompt = systemPrompt + "\n\n" + memoryBlock;
+            }
         }
         String bindNote = bindNote(request.bindings());
         String identityNote;
@@ -99,6 +122,9 @@ public final class AgentLoop {
                 }
                 if (config.history.enabled) {
                     conversations.appendExchange(key, request.content(), finalText, System.currentTimeMillis());
+                }
+                if (maintenance != null) {
+                    maintenance.afterExchange(key, request.messageId());
                 }
                 return finalText;
             }

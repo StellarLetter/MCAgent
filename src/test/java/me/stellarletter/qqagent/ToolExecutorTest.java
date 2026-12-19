@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,63 @@ class ToolExecutorTest {
         } finally {
             workers.shutdownNow();
         }
+    }
+
+    @Test
+    void offServerThreadToolRunsWithoutSchedulingOnServerExecutor() {
+        AtomicBoolean scheduled = new AtomicBoolean();
+        AgentTool tool = new AgentTool() {
+            @Override
+            public ToolSpec spec() {
+                return ToolExecutorTest.spec();
+            }
+
+            @Override
+            public JsonObject invoke(JsonObject args, ToolContext context) {
+                return new JsonObject();
+            }
+
+            @Override
+            public boolean runsOnServerThread() {
+                return false;
+            }
+        };
+        ToolExecutor executor = new ToolExecutor(new ToolRegistry(List.of(tool)), null,
+                serverExecutor -> scheduled.set(true), Duration.ofSeconds(1));
+
+        ToolResult result = executor.execute(new ToolCall("id-7", "echo", "{}"), request());
+
+        assertTrue(result.ok());
+        assertFalse(scheduled.get());
+    }
+
+    @Test
+    void offServerThreadIllegalArgumentExceptionBecomesInvalidArgumentsError() {
+        AgentTool tool = new AgentTool() {
+            @Override
+            public ToolSpec spec() {
+                return ToolExecutorTest.spec();
+            }
+
+            @Override
+            public JsonObject invoke(JsonObject args, ToolContext context) {
+                throw new IllegalArgumentException("bad memory args");
+            }
+
+            @Override
+            public boolean runsOnServerThread() {
+                return false;
+            }
+        };
+        ToolExecutor executor = new ToolExecutor(new ToolRegistry(List.of(tool)), null,
+                serverExecutor -> {
+                    throw new AssertionError("must not schedule");
+                }, Duration.ofSeconds(1));
+
+        ToolResult result = executor.execute(new ToolCall("id-8", "echo", "{}"), request());
+
+        assertFalse(result.ok());
+        assertTrue(result.error().contains("invalid arguments"));
     }
 
     private static ToolExecutor executor(List<AgentTool> tools, java.util.concurrent.Executor serverExecutor,

@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -114,6 +116,30 @@ class AgentLoopTest {
         assertEquals(2, requests.size());
         List<JsonObject> second = requests.get(1);
         assertTrue(second.stream().anyMatch(m -> "我在。".equals(GroupAtMessage.str(m, "content", ""))));
+    }
+
+    @Test
+    void memoryBlockIsInjectedBeforeIdentityNote(@TempDir Path dir) throws Exception {
+        MemoryStore memory = new MemoryStore(dir, new QQAgentConfig.Memory());
+        memory.save(request(), "喜欢红石", MemoryStore.Kind.PREFERENCE, 4, null, null);
+        MemorySummaryStore summaries = new MemorySummaryStore(dir, 300, 3600, 10);
+        summaries.put(new ConversationStore.Key("group-1", "member-1"), "之前聊过红石",
+                System.currentTimeMillis());
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentModel model = capturing(requests, finalTurn("好"));
+        QQAgentConfig.Agent policy = policy(4, 4);
+        AgentLoop loop = new AgentLoop(model, registry(), (call, request) -> ToolResult.ok(new JsonObject()),
+                new ConversationStore(policy.history.enabled, policy.history.maxMessages,
+                        policy.history.ttlSeconds, policy.history.maxSessions),
+                policy, PROMPTS, null, memory, summaries, null);
+
+        loop.run(request());
+
+        String system = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(system.contains("## 记忆"));
+        assertTrue(system.contains("喜欢红石"));
+        assertTrue(system.contains("之前聊过红石"));
+        assertTrue(system.indexOf("## 记忆") < system.indexOf("系统身份备注：当前"));
     }
 
     private static AgentLoop loop(AgentModel model, ToolInvoker invoker, QQAgentConfig.Agent policy) {
