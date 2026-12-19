@@ -34,7 +34,7 @@ v0.1 的链路是：
 
 - 不执行任意 console 命令，不让模型直接拿到文件、网络、Shell 或 Minecraft 命令执行能力。
 - 不做长期跨重启记忆、向量数据库、长期用户画像。
-- 不做 QQ 群全量消息抓取、主动推送或媒体收发（这些是另一条链路）。
+- 不做 C2C 私聊、媒体收发或游戏事件播报；群全量消息保存与由群消息触发的主动激活在 0.10.0 加入（见 §19）。
 - 不依赖 DSH 或其他外部 Agent 服务；如果以后需要 DSH 的复杂能力，再设计游戏侧 HTTP/WS 桥接。
 - 不做流式回复和多段消息：QQ 被动回复每条消息最多 5 次，而且一条短回复更符合群聊场景。
 
@@ -74,6 +74,8 @@ MCAgentServer（现有）
 | `MCAgent-Worker` | 会话、模型调用、工具编排、最终 QQ 发送队列 | 不做 Minecraft 世界状态读取（必须通过 `server.execute`） |
 | `MCAgent-Gateway` | WebSocket 连接、心跳、重连 | 不处理业务，不调模型 |
 | `MCAgent-Send` | 串行发送 WebSocket 帧 | 不在其中执行业务 |
+| `MCAgent-GroupMessages`（0.10.0） | 群全量消息写盘与批量“是否提到机器人”判断 | 不占网关线程/Minecraft 主线程；命中后只投递到 worker |
+| `MCAgent-Memory`（0.8.0） | 后台会话摘要/记忆抽取 | 不阻塞正常队列 |
 | HttpClient workers | TLS/HTTP 解析 | 不回写 Minecraft 状态 |
 
 - 每个模型请求仍只有一个 worker 处理；一次请求内多个工具按顺序执行。
@@ -354,7 +356,7 @@ v0.2 的安全性依赖“工具面小”：
 
 - 本方案是 [服务端mod实现QQ机器人可行性研究](../../../docs/服务端mod实现QQ机器人可行性研究.md) 的实现层细化；
 - 仍使用独立 QQ 机器人、官方 Bot API、被动回复；
-- 仍不处理群全量消息、主动消息、媒体；
+- 不处理 C2C、媒体与游戏事件播报；群全量消息与主动激活自 0.10.0 起已加入（见 §19）；
 - 不需要 DSH 或其他外部 agent 进程；如果以后需要 DSH 的复杂 Agent 能力，可把本 mod 当作游戏侧工具/信息提供方，另做桥接。
 
 ## 16. v0.3 增补：提示词文件与 execute_game_command
@@ -385,3 +387,12 @@ v0.2 的安全性依赖“工具面小”：
 - **服务端强制**：权限只看 `AgentRequest.authRole()` 与 `sudo()`，不信任模型参数或聊天自称；`shared`/`safe` 拒绝 `..`、绝对路径、控制字符、非法文件名，按真实路径校验根目录归属并拒绝符号链接逃逸；`any` 规范化后必须仍在服务器根目录内。
 - **文本与限额**：UTF-8 文本，拒绝二进制/非普通文件；默认单文件读写 16 KiB；`shared`/`safe` 各自限制文件数 500、总大小 2 MiB；`agent.workspace` 配置根目录与限额，`/mcagent reload` 生效。
 - **提示词**：`AgentLoop` 在记忆块之后、系统身份备注之前追加工作区规则块；身份备注写明本轮可用 scope（未认证仅 shared；认证 owner/admin 无 sudo 可用 shared/safe；sudo 可用 shared/safe/any 并可删除）。旧 `system-prompt.txt` 无需修改即可获得规则块；默认提示词与工具说明同步补充。
+
+## 19. v0.10.0 增补：群全量消息与主动激活
+
+- **事件**：网关在 `GROUP_AT_MESSAGE_CREATE` 之外处理 `GROUP_MESSAGE_CREATE`（intent 仍为 `1<<25`）；后者只是保存/判断，不直接回复。@ 事件与全量事件共用消息 id，@ 事件处理过的消息不参与激活判断。
+- **存储**：`GroupMessageStore` 按群写 `config/mcagent/group-messages/<group_openid>.jsonl`（`maxMessages` 条上限、去重、原子裁剪、坏行跳过）；文件含 QQ 消息与 OpenID，属运行数据。
+- **判断与触发**：`GroupActivationService` 在 `MCAgent-GroupMessages` 低优先级线程上按 `batchSeconds` 窗口批量调用模型（无工具、共享 `llm` 配置），输入称呼清单、上下文与本批新消息，只接受 `{"ids":[...]}`；命中后经同群冷却、群白名单、`RateLimiter` 与 worker 队列，在 `MCAgent-Worker` 上执行主动轮次。
+- **主动轮次**：`AgentRequest.proactive=true`、`sudo=false`；系统提示追加【主动激活】规则块；模型只有调用 `send_group_message`（`availableFor` 仅主动轮、`runsOnServerThread()=false`）才发送，最终文字不发送；只有实际发出文本才写会话历史与后台记忆维护。工具目标群取自请求，模型只提供 `text`。
+- **主动消息**：`QQApiClient.sendGroupMessage(group, part, null, 0)` 不带 `msg_id`；`ProactiveMessageLimiter` 本地限制 Bot 30/分（可配至 60）、单群 20/分、单群 1000/日，每日计数持久化到 `config/mcagent/proactive-state.json`；`40034100`/`40034105` 记录并回传模型，不回退被动回复。
+- **平台前提**：群主需在 QQ 客户端为机器人开启「接收群内全部消息」「主动在群聊内发言」；mod 开关只是行为控制。详见 `docs/group-messages.md`。

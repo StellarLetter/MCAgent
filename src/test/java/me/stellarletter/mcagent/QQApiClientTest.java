@@ -1,6 +1,7 @@
 package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetSocketAddress;
@@ -79,6 +80,39 @@ class QQApiClientTest {
         assertEquals("message-1", body.get("msg_id").getAsString());
         assertEquals(1, body.get("msg_seq").getAsInt());
         assertTrue(messageBody.get().contains("\"msg_type\":0"));
+    }
+
+    @Test
+    void sendProactiveGroupMessageOmitsMessageId() throws Exception {
+        AtomicReference<String> messageBody = new AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        executor = Executors.newSingleThreadExecutor();
+        server.setExecutor(executor);
+        server.createContext("/app/getAppAccessToken", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            send(exchange, "{\"access_token\":\"tok-123\",\"expires_in\":7200}");
+        });
+        server.createContext("/v2/groups/", exchange -> {
+            messageBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            send(exchange, "{\"id\":\"sent-1\"}");
+        });
+        server.start();
+
+        MCAgentConfig config = new MCAgentConfig();
+        config.appId = "test-app";
+        config.appSecret = "test-secret";
+        config.tokenBase = "http://127.0.0.1:" + server.getAddress().getPort();
+        config.apiBase = "http://127.0.0.1:" + server.getAddress().getPort();
+        HttpClient http = HttpClient.newHttpClient();
+        QQApiClient api = new QQApiClient(config, new TokenManager(config, http), http);
+
+        api.sendGroupMessage("group-1", "主动消息", null, 0);
+
+        JsonObject body = JsonParser.parseString(messageBody.get()).getAsJsonObject();
+        assertEquals(0, body.get("msg_type").getAsInt());
+        assertEquals("主动消息", body.get("content").getAsString());
+        assertFalse(body.has("msg_id"));
+        assertFalse(body.has("msg_seq"));
     }
 
     private static void send(com.sun.net.httpserver.HttpExchange exchange, String body) throws java.io.IOException {

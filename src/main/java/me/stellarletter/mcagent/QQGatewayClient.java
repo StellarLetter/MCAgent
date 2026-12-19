@@ -31,7 +31,9 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
 /**
- * Minimal QQ Bot WebSocket gateway client for GROUP_AT_MESSAGE_CREATE.
+ * Minimal QQ Bot WebSocket gateway client for GROUP_AT_MESSAGE_CREATE and
+ * (when the bot may receive all group messages) GROUP_MESSAGE_CREATE. Both
+ * events share the GROUP_AND_C2C_EVENT intent.
  *
  * <p>All model work is handed off to the agent executor by the message handler;
  * this class never touches the Minecraft server thread. It reconnects with
@@ -45,6 +47,7 @@ public final class QQGatewayClient {
     private final TokenManager tokens;
     private final QQApiClient api;
     private final Consumer<GroupAtMessage> messageHandler;
+    private final Consumer<GroupAtMessage> fullMessageHandler;
     private final BiConsumer<String, String> groupHandler;
     private final HttpClient http;
     private final ScheduledExecutorService scheduler;
@@ -62,10 +65,18 @@ public final class QQGatewayClient {
     public QQGatewayClient(MCAgentConfig config, TokenManager tokens, QQApiClient api,
                            Consumer<GroupAtMessage> messageHandler,
                            BiConsumer<String, String> groupHandler) {
+        this(config, tokens, api, messageHandler, message -> { }, groupHandler);
+    }
+
+    public QQGatewayClient(MCAgentConfig config, TokenManager tokens, QQApiClient api,
+                           Consumer<GroupAtMessage> messageHandler,
+                           Consumer<GroupAtMessage> fullMessageHandler,
+                           BiConsumer<String, String> groupHandler) {
         this.config = config;
         this.tokens = tokens;
         this.api = api;
         this.messageHandler = messageHandler;
+        this.fullMessageHandler = fullMessageHandler == null ? message -> { } : fullMessageHandler;
         this.groupHandler = groupHandler;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
@@ -209,6 +220,14 @@ public final class QQGatewayClient {
                     messageHandler.accept(message);
                 }
             }
+            case "GROUP_MESSAGE_CREATE" -> {
+                // Full-group messages only arrive after the group owner enables
+                // "receive all group messages" for this bot.
+                GroupAtMessage message = GroupAtMessage.from(d);
+                if (message != null) {
+                    fullMessageHandler.accept(message);
+                }
+            }
             case "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT" -> {
                 String groupOpenId = d == null ? "" : GroupAtMessage.str(d, "group_openid", "");
                 if (!groupOpenId.isBlank()) {
@@ -216,7 +235,7 @@ public final class QQGatewayClient {
                 }
             }
             default -> {
-                // C2C and full-group messages are deliberately not handled by this MVP.
+                // C2C and other events are deliberately not handled by this mod.
             }
         }
     }

@@ -33,6 +33,36 @@ public final class MCAgentConfig {
     public List<String> allowedGroupOpenIds = new ArrayList<>();
     public Llm llm = new Llm();
     public Agent agent = new Agent();
+    public GroupMessages groupMessages = new GroupMessages();
+
+    /**
+     * Full-group message capture and proactive activation. Platform-side, the
+     * group owner must enable "receive all group messages" and "speak
+     * proactively in group chat" for the bot; these flags only control the
+     * mod's own behavior.
+     */
+    public static final class GroupMessages {
+        /** Receive GROUP_MESSAGE_CREATE events and keep the newest messages per group. */
+        public boolean enabled = false;
+        /** Maximum number of full-group messages kept per group (memory and disk). */
+        public int maxMessages = 500;
+        public Activation activation = new Activation();
+
+        /** LLM-judged mention of the bot in full-group messages, then one proactive round. */
+        public static final class Activation {
+            public boolean enabled = false;
+            /** Bot names/aliases the judge treats as "mentioning the bot". */
+            public List<String> names = new ArrayList<>(List.of("MCAgent"));
+            /** Messages are judged in batches once per this many seconds. */
+            public int batchSeconds = 10;
+            /** Minimum interval between two proactive activations in the same group. */
+            public int cooldownSeconds = 30;
+            /** Local budgets for QQ proactive (no msg_id) group messages. */
+            public int botPerMinute = 30;
+            public int groupPerMinute = 20;
+            public int groupPerDay = 1000;
+        }
+    }
 
     public static final class Llm {
         public String baseUrl = "https://api.deepseek.com";
@@ -308,6 +338,8 @@ public final class MCAgentConfig {
         agent.rateLimit.perUserPerMinute = clamp(agent.rateLimit.perUserPerMinute, 1, 60);
         agent.rateLimit.perGroupPerMinute = clamp(agent.rateLimit.perGroupPerMinute, 1, 120);
 
+        applyGroupMessageDefaults();
+
         List<String> groups = new ArrayList<>();
         if (allowedGroupOpenIds != null) {
             for (String id : allowedGroupOpenIds) {
@@ -317,6 +349,38 @@ public final class MCAgentConfig {
             }
         }
         allowedGroupOpenIds = groups.stream().distinct().toList();
+    }
+
+    private void applyGroupMessageDefaults() {
+        if (groupMessages == null) {
+            groupMessages = new GroupMessages();
+        }
+        if (groupMessages.activation == null) {
+            groupMessages.activation = new GroupMessages.Activation();
+        }
+        GroupMessages.Activation activation = groupMessages.activation;
+        groupMessages.maxMessages = clamp(groupMessages.maxMessages, 20, 10000);
+        activation.batchSeconds = clamp(activation.batchSeconds, 3, 120);
+        activation.cooldownSeconds = clamp(activation.cooldownSeconds, 0, 600);
+        activation.botPerMinute = clamp(activation.botPerMinute, 1, 60);
+        activation.groupPerMinute = clamp(activation.groupPerMinute, 1, 20);
+        activation.groupPerDay = clamp(activation.groupPerDay, 1, 1000);
+        List<String> names = new ArrayList<>();
+        if (activation.names != null) {
+            for (String name : activation.names) {
+                if (name == null) {
+                    continue;
+                }
+                String trimmed = name.trim();
+                if (!trimmed.isEmpty() && !names.contains(trimmed) && names.size() < 10) {
+                    names.add(trimmed.length() <= 40 ? trimmed : trimmed.substring(0, 40));
+                }
+            }
+        }
+        if (names.isEmpty()) {
+            names.add("MCAgent");
+        }
+        activation.names = names;
     }
 
     private static void applyMemoryDefaults(Memory memory) {

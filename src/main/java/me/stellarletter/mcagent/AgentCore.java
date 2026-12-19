@@ -100,6 +100,45 @@ public final class AgentCore {
         }
     }
 
+    /**
+     * Runs one proactive activation round for a full-group message that an LLM
+     * judged as mentioning the bot. There is no {@code /sudo} handling: the
+     * sender did not address the bot through @, and a full message never grants
+     * sudo. Nothing is sent unless the model calls {@code send_group_message};
+     * the final text is internal and errors are not answered in the group.
+     */
+    public void handleProactive(GroupAtMessage message) {
+        if (!active) {
+            return;
+        }
+        String input = TextSanitizer.cleanInput(message.content(), maxInputCodePoints);
+        QQAuthRole role = authRoles.apply(message.groupOpenId(), message.memberOpenId());
+        DetailedLog.event("proactive-activate", "message=" + message.id()
+                + " group=" + message.groupOpenId()
+                + " member=" + message.memberOpenId()
+                + " nickname=" + DetailedLog.clip(message.nickname(), 40)
+                + " role=" + (role == null ? "none" : role.name())
+                + " input=" + DetailedLog.clip(input, 2000));
+        AgentRequest request = AgentRequest.proactive(message, input, role,
+                bindings.apply(message.groupOpenId(), message.memberOpenId()));
+        try {
+            String reply = loop.run(request);
+            if (!active) {
+                return;
+            }
+            DetailedLog.event("proactive-done", "message=" + message.id()
+                    + " finalCodePoints=" + (reply == null ? 0 : reply.codePointCount(0, reply.length())));
+        } catch (Exception e) {
+            if (!active) {
+                return;
+            }
+            LOGGER.warn("MCAgent proactive agent failed for message {}: {}", message.id(), e.toString(), e);
+            DetailedLog.event("error", "message=" + message.id() + " proactive=true error=" + e
+                    + "\n" + DetailedLog.stackTrace(e));
+            // Deliberately no QQ fallback message in a proactive round.
+        }
+    }
+
     private static boolean hasSudoPrefix(String text) {
         if (text.length() < 5 || !text.regionMatches(true, 0, "/sudo", 0, 5)) {
             return false;

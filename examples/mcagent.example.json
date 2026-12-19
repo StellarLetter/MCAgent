@@ -118,5 +118,18 @@
       "maxFiles": 500,
       "maxTotalBytes": 2097152
     }
+  },
+  "groupMessages": {
+    "enabled": false,
+    "maxMessages": 500,
+    "activation": {
+      "enabled": false,
+      "names": ["MCAgent"],
+      "batchSeconds": 10,
+      "cooldownSeconds": 30,
+      "botPerMinute": 30,
+      "groupPerMinute": 20,
+      "groupPerDay": 1000
+    }
   }
 }

@@ -148,6 +148,35 @@ class ToolExecutorTest {
         assertTrue(result.error().contains("invalid arguments"));
     }
 
+    @Test
+    void toolUnavailableForThisRoundIsRejectedWithoutInvoking() {
+        AtomicInteger calls = new AtomicInteger();
+        AgentTool tool = new AgentTool() {
+            @Override
+            public ToolSpec spec() {
+                return ToolExecutorTest.spec();
+            }
+
+            @Override
+            public JsonObject invoke(JsonObject args, ToolContext context) {
+                calls.incrementAndGet();
+                return new JsonObject();
+            }
+
+            @Override
+            public boolean availableFor(AgentRequest request) {
+                return false;
+            }
+        };
+        ToolExecutor executor = executor(List.of(tool), Runnable::run, Duration.ofSeconds(1));
+
+        ToolResult result = executor.execute(new ToolCall("id-9", "echo", "{}"), request());
+
+        assertFalse(result.ok());
+        assertTrue(result.error().contains("not available"));
+        assertEquals(0, calls.get());
+    }
+
     private static ToolExecutor executor(List<AgentTool> tools, java.util.concurrent.Executor serverExecutor,
                                          Duration timeout) {
         return new ToolExecutor(new ToolRegistry(tools), null, serverExecutor, timeout);

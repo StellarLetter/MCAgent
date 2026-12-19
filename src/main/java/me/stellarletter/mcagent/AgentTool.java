@@ -17,4 +17,9 @@ public interface AgentTool {
     default boolean runsOnServerThread() {
         return true;
     }
+
+    /** False hides the tool from this round's model tool list and rejects direct calls. */
+    default boolean availableFor(AgentRequest request) {
+        return true;
+    }
 }

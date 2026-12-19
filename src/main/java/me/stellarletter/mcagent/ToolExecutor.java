@@ -43,6 +43,11 @@ public final class ToolExecutor implements ToolInvoker {
             DetailedLog.event("tool-reject", "tool=" + safeName(call.name()) + " error=unknown tool");
             return ToolResult.error("unknown tool: " + safeName(call.name()));
         }
+        if (!tool.availableFor(request)) {
+            DetailedLog.event("tool-reject", "tool=" + safeName(call.name())
+                    + " error=tool not available in this round");
+            return ToolResult.error("tool not available in this round: " + safeName(call.name()));
+        }
         JsonObject args;
         try {
             args = parseArguments(call.argumentsJson());
