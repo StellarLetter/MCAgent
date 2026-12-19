@@ -12,7 +12,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 ## 当前版本（0.12.0）
 
 - 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
-- **游戏内聊天接入（0.12.0）**：顶层 `botNames` 统一配置机器人称呼（默认 `["MCAgent"]`）；`gameChat.enabled` 默认开启。游戏内 `@名字` 等同 QQ @（直接轮，回复广播到游戏内 `[MCAgent] ...`）；非 @ 消息等同群全量消息（存 `config/mcagent/game-messages/`，按 `groupMessages.activation.enabled` 批量判断是否提到机器人，命中后主动激活；主动轮只有模型调用 `send_game_message` 才发言）；游戏内不转发 QQ 群、QQ 不转发游戏内；`/sudo` 游戏命令和 `@名字 /sudo ...` 仅限绑定到已认证 owner/admin QQ 账号的游戏账号（OP 本身不授权）；详见 [docs/game-chat.md](docs/game-chat.md)；
+- **游戏内聊天接入（0.12.0）**：顶层 `botNames` 统一配置机器人称呼（默认 `["MCAgent"]`）；`gameChat.enabled` 默认开启。游戏内 `@名字` 等同 QQ @（直接轮，回复广播到游戏内 `[<botNames 第一个名字>] ...`，默认 `[MCAgent]`）；非 @ 消息等同群全量消息（存 `config/mcagent/game-messages/`，按 `groupMessages.activation.enabled` 批量判断是否提到机器人，命中后主动激活；主动轮只有模型调用 `send_game_message` 才发言）；游戏内不转发 QQ 群、QQ 不转发游戏内；`/sudo` 游戏命令和 `@名字 /sudo ...` 仅限绑定到已认证 owner/admin QQ 账号的游戏账号（OP 本身不授权）；详见 [docs/game-chat.md](docs/game-chat.md)；
 - **群全量消息与主动激活（0.10.0）**：`groupMessages.enabled=true` 时把群全量消息按群滚动保存到 `config/mcagent/group-messages/<group_openid>.jsonl`（每群最多 `maxMessages` 条，默认 500）；`groupMessages.activation.enabled=true` 时每 `batchSeconds`（默认 10 秒）用大模型批量判断新消息是否提到机器人（称呼统一使用顶层 `botNames`），命中后发起一轮主动激活。主动激活轮次**不继承 `/sudo`**，最终文字不会发到群里：只有模型调用 `send_group_message` 工具才真正发送 QQ 主动消息（不带 `msg_id`，受 Bot 30/分、群 20/分、群 1000/日本地额度限制），不调用就保持安静；平台前提是群主在 QQ 里开启「接收群内全部消息」和「主动在群聊内发言」，详见 [docs/group-messages.md](docs/group-messages.md)；
 - 一次 QQ 消息进入 **单 worker 线程** 的 AgentLoop，模型通过 **原生 OpenAI tool calling** 调用服务器工具；
 - 只读工具：
@@ -228,7 +228,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 完整说明见 [docs/game-chat.md](docs/game-chat.md)。要点：
 
 - **入口**：`ServerMessageEvents.CHAT_MESSAGE` 的公共聊天（`ChatType.CHAT`）由 Minecraft 主线程回调，回调只把 (玩家 UUID、名字、消息文本) 放入 `MCAgent-GameChat` 低优先级单线程；@ 识别、限流和投递都在该线程完成，不阻塞主线程。
-- **@ 直接轮**：消息包含 `@<botNames 中的名字>`（忽略大小写；较长的名字优先；名字后不能紧跟 ASCII 字母/数字/下划线，中文可直接相邻）即视为 @ 机器人；去掉所有匹配的 `@名字` 后进入与 QQ @ 相同的直接轮。回复由主线程广播为 `[MCAgent] ...` 系统消息给所有在线玩家（仍按 `llm.maxReplyCodePoints` 拆段、最多 5 段），不转发到 QQ；QQ 0.11.0 起回复使用 Markdown，游戏内不渲染 Markdown，追加的游戏规则要求模型在游戏轮次用纯文本（不用 Markdown 标记或 `---` 分条）。
+- **@ 直接轮**：消息包含 `@<botNames 中的名字>`（忽略大小写；较长的名字优先；名字后不能紧跟 ASCII 字母/数字/下划线，中文可直接相邻）即视为 @ 机器人；去掉所有匹配的 `@名字` 后进入与 QQ @ 相同的直接轮。回复由主线程广播为 `[<botNames 第一个名字>] ...`（默认 `[MCAgent]`）系统消息给所有在线玩家（仍按 `llm.maxReplyCodePoints` 拆段、最多 5 段），不转发到 QQ；QQ 0.11.0 起回复使用 Markdown，游戏内不渲染 Markdown，追加的游戏规则要求模型在游戏轮次用纯文本（不用 Markdown 标记或 `---` 分条）。
 - **非 @ 全量消息**：无 @ 的游戏公共聊天按渠道写入 `config/mcagent/game-messages/`（`GroupMessageStore` 独立目录，伪群 id 为 `mcagent:game-chat`，未 @ 消息才写入），由独立 `MCAgent-GameMessages` 线程按 `groupMessages.activation` 的批次/冷却与 `botNames` 判断是否提到机器人。命中后进入主动激活轮次（`proactive=true`、`sudo=false`，不解析 `/sudo`），只有模型调用 `send_game_message(text)` 才广播到游戏内；不调用保持安静。
 - **会话与记忆**：游戏轮次使用伪群范围 `mcagent:game-chat` + 玩家 UUID，和 QQ 群的会话/群共享记忆互不混用；身份备注写明游戏内玩家及其绑定 QQ 身份是否已认证，不沿用 QQ 发言者描述。
 - **工具可见性**：游戏轮次不提供 `request_qq_auth`/`request_qq_bind`；主动轮才提供 `send_game_message`，QQ 主动轮使用 `send_group_message`，两者按 `AgentRequest.isGame()` 互斥可见。
@@ -423,7 +423,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 3. 无 @ 的消息作为游戏全量消息交给 `MCAgent-GameMessages`：写入 `config/mcagent/game-messages/`（伪群 `mcagent:game-chat`），并在 `groupMessages.activation.enabled=true` 时按批次让 LLM 判断是否提到机器人；
 4. 命中且通过冷却/限流/队列后执行主动激活轮次：`proactive=true`、`sudo=false`，系统提示追加游戏版规则；只有调用 `send_game_message` 才广播，不调用保持安静；
 5. 游戏内 `/sudo <内容>` 根命令先检查“绑定到已认证 owner/admin 的游戏账号”，再将 `/sudo <内容>` 作为直接轮投递；`@名字 /sudo <内容>` 由 AgentCore 用同一权限依据解析；
-6. 游戏内最终回复通过 `server.executeIfPossible` 在主线程广播为 `[MCAgent] ...` 系统消息；不转发到 QQ。
+6. 游戏内最终回复通过 `server.executeIfPossible` 在主线程广播为 `[<botNames 第一个名字>] ...`（默认 `[MCAgent]`）系统消息；不转发到 QQ。
 
 当前实现不做 `!online` 之类的确定性命令快路径；在线人数等由模型调用 `get_server_status` 获取后作答。模型没有工具之外的服务器访问能力。
 

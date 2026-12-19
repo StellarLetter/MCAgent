@@ -364,12 +364,12 @@ public final class MCAgentServer {
     }
 
     /** Schedules an in-game systemic chat line on the server thread. */
-    private void broadcastGameMessage(String text) {
+    private void broadcastGameMessage(String botName, String text) {
         try {
             server.executeIfPossible(() -> {
                 if (server.isRunning()) {
                     server.getPlayerList().broadcastSystemMessage(
-                            Component.literal("[MCAgent] " + text), false);
+                            Component.literal("[" + botName + "] " + text), false);
                 }
             });
         } catch (RuntimeException e) {
@@ -1027,9 +1027,10 @@ public final class MCAgentServer {
                     .build();
             TokenManager tokens = new TokenManager(config, qqHttp);
             QQApiClient api = new QQApiClient(config, tokens, qqHttp);
+            String gameReplyName = config.botNames.isEmpty() ? "MCAgent" : config.botNames.get(0);
             ReplySender replySender = (groupOpenId, content, messageId, msgSeq) -> {
                 if (AgentRequest.GAME_GROUP_ID.equals(groupOpenId)) {
-                    broadcastGameMessage(content);
+                    broadcastGameMessage(gameReplyName, content);
                 } else {
                     api.sendGroupMessage(groupOpenId, content, messageId, msgSeq);
                 }

@@ -62,7 +62,7 @@ MCAgent 除了 QQ 群消息外，也把 Minecraft 游戏内公共聊天作为消
 - 游戏会话使用伪群标识 `mcagent:game-chat`，成员标识为玩家 UUID；与 QQ 群会话/群共享记忆不混用。游戏内记忆和 QQ 记忆默认独立。
 - 游戏轮次的身份备注写“当前发言者是游戏内玩家「名字」”，并说明其绑定 QQ 身份是否已认证、本轮 sudo 状态和可用的文件工具 scope；QQ 轮次保持原有备注。
 - `request_qq_auth` 与 `request_qq_bind` 只在 QQ 群轮次可用；游戏内轮次不提供（避免用伪群 id 生成 QQ 回执）。
-- 回复：@ 直接轮与失败兜底的最终文字通过服务端 `broadcastSystemMessage` 广播到所有在线玩家，前缀 `[MCAgent] `，仍按 `llm.maxReplyCodePoints` 拆段、每轮最多 5 段；发送通过 `server.executeIfPossible(...)` 回到主线程。游戏内回复不转发到 QQ 群，QQ 回复也不转发到游戏内。QQ 0.11.0 起回复使用 QQ Markdown；游戏内聊天不渲染 Markdown，追加的游戏规则要求模型在游戏轮次使用纯文本（不用 Markdown 标记、不用 `---` 分条），清洗和超长分段仍沿用同一套 `TextSanitizer`。
+- 回复：@ 直接轮与失败兜底的最终文字通过服务端 `broadcastSystemMessage` 广播到所有在线玩家，前缀为 `[<botNames 第一个名字>] `（默认 `[MCAgent] `），仍按 `llm.maxReplyCodePoints` 拆段、每轮最多 5 段；发送通过 `server.executeIfPossible(...)` 回到主线程。游戏内回复不转发到 QQ 群，QQ 回复也不转发到游戏内。QQ 0.11.0 起回复使用 QQ Markdown；游戏内聊天不渲染 Markdown，追加的游戏规则要求模型在游戏轮次使用纯文本（不用 Markdown 标记、不用 `---` 分条），清洗和超长分段仍沿用同一套 `TextSanitizer`。
 
 ## 线程与数据
 
