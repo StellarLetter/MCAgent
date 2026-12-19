@@ -149,6 +149,10 @@ public final class QQAgentServer {
                 + "," + newConfig.agent.tools.execute_game_command + "," + newConfig.agent.tools.request_qq_auth
                 + "," + newConfig.agent.tools.request_qq_bind
                 + " knowledge=" + newConfig.agent.knowledge.enabled
+                + " memory=" + newConfig.agent.memory.enabled
+                + " memoryGroup=" + newConfig.agent.memory.group.enabled
+                + " memorySessionPersist=" + newConfig.agent.memory.session.persist
+                + " memoryBackground=" + newConfig.agent.memory.background.enabled
                 + " detailedLog=" + newConfig.agent.detailedLog
                 + " detailedLogFile=" + newConfig.agent.detailedLogFile);
 
@@ -420,6 +424,187 @@ public final class QQAgentServer {
         return result;
     }
 
+    /** Summary for {@code /qqagent memory}. */
+    public String memoryStatusText(boolean detail) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法查看记忆";
+        }
+        if (rt.memory == null) {
+            return "记忆已禁用（config 中 agent.memory.enabled=false）";
+        }
+        MemoryStore.Stats stats = rt.memory.stats();
+        StringBuilder text = new StringBuilder();
+        text.append("entries=").append(stats.total())
+                .append(" (user=").append(stats.userEntries())
+                .append(", group=").append(stats.groupEntries()).append(")")
+                .append(" users=").append(stats.userScopes())
+                .append(" groups=").append(stats.groups())
+                .append(" | groupEnabled=").append(rt.config.agent.memory.group.enabled)
+                .append(" sessionPersist=").append(rt.conversations.persisted())
+                .append(" core=").append(rt.config.agent.memory.core.maxEntries)
+                .append("/").append(rt.config.agent.memory.core.maxChars)
+                .append(" background=").append(rt.config.agent.memory.background.enabled)
+                .append(" | summaries=").append(rt.summaries == null ? 0 : rt.summaries.size())
+                .append(" | sessions=").append(rt.conversations.size())
+                .append(" | jobs=").append(rt.maintenance == null ? "off" : rt.maintenance.stats())
+                .append(" | dir=config/qqagent/").append(MemoryStore.DIR_NAME);
+        if (!stats.lastError().isBlank()) {
+            text.append(" | lastError=").append(stats.lastError());
+        }
+        if (detail) {
+            int shown = 0;
+            for (String warning : rt.memory.warnings()) {
+                if (shown++ >= 8) {
+                    text.append("\n  …其余警告见日志");
+                    break;
+                }
+                text.append("\n  ! ").append(warning);
+            }
+        }
+        return text.toString();
+    }
+
+    /** Lists all memory entries for the admin memory command. */
+    public String memoryListText(String keyword, int limit) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法查看记忆";
+        }
+        if (rt.memory == null) {
+            return "记忆已禁用（config 中 agent.memory.enabled=false）";
+        }
+        List<MemoryStore.Entry> list = rt.memory.listAll(keyword, limit);
+        if (list.isEmpty()) {
+            return keyword == null || keyword.isBlank() ? "没有记忆条目" : "没有匹配“" + keyword + "”的记忆";
+        }
+        StringBuilder text = new StringBuilder("记忆条目（最多显示 ").append(list.size())
+                .append(" 条，共 ").append(rt.memory.size()).append(" 条）：");
+        for (MemoryStore.Entry entry : list) {
+            text.append("\n- [").append(entry.id()).append("][").append(entry.scope().id())
+                    .append("][").append(entry.kind().label()).append("][重要度").append(entry.importance())
+                    .append("] ").append(entry.text())
+                    .append(" | group=").append(entry.groupId())
+                    .append(" member=").append(entry.memberId())
+                    .append(" | ").append(entry.updatedAt());
+        }
+        return text.toString();
+    }
+
+    public String memoryForgetText(String id) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法删除记忆";
+        }
+        if (rt.memory == null) {
+            return "记忆已禁用（config 中 agent.memory.enabled=false）";
+        }
+        try {
+            return rt.memory.forgetById(id) ? "已删除记忆 " + id : "记忆不存在：" + id;
+        } catch (RuntimeException e) {
+            return "删除记忆失败：" + e.getMessage();
+        }
+    }
+
+    /**
+     * Deletes all memories of one QQ identity (or of every QQ identity bound to a
+     * Minecraft player name). Without {@code confirm} only reports the count.
+     */
+    public String memoryPurgeText(String target, boolean confirm) {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法清理记忆";
+        }
+        if (rt.memory == null) {
+            return "记忆已禁用（config 中 agent.memory.enabled=false）";
+        }
+        String raw = target == null ? "" : target.trim();
+        if (raw.isBlank()) {
+            return "用法：/qqagent memory purge <玩家名> 或 <groupOpenId>|<memberOpenId> [confirm]";
+        }
+        List<String[]> identities = new ArrayList<>();
+        if (raw.contains("|")) {
+            String[] parts = raw.split("\\|", 2);
+            if (parts[0].isBlank() || parts[1].isBlank()) {
+                return "目标格式应为 <玩家名> 或 <groupOpenId>|<memberOpenId>";
+            }
+            identities.add(new String[]{parts[0].trim(), parts[1].trim()});
+        } else {
+            for (QQBindStore.Binding binding : rt.bindStore.bindingsForPlayer(raw)) {
+                identities.add(new String[]{binding.groupOpenId(), binding.memberOpenId()});
+            }
+            if (identities.isEmpty()) {
+                return "没有找到玩家名“" + raw + "”绑定的 QQ 身份；可改用 <groupOpenId>|<memberOpenId>";
+            }
+        }
+        int count = 0;
+        StringBuilder who = new StringBuilder();
+        for (String[] identity : identities) {
+            int n = rt.memory.countForIdentity(identity[0], identity[1]);
+            count += n;
+            if (!who.isEmpty()) {
+                who.append("、");
+            }
+            who.append(identity[0]).append("|").append(identity[1]);
+        }
+        if (count == 0) {
+            return "这些 QQ 身份没有记忆：" + who;
+        }
+        if (!confirm) {
+            return "将删除 " + count + " 条记忆（" + who + "）；确认请执行 /qqagent memory purge "
+                    + raw + " confirm";
+        }
+        int removed = 0;
+        try {
+            for (String[] identity : identities) {
+                removed += rt.memory.purge(identity[0], identity[1]);
+            }
+        } catch (RuntimeException e) {
+            return "清理记忆失败：" + e.getMessage();
+        }
+        LOGGER.info("QQAgent memory purge target={} entries={}", raw, removed);
+        return "已删除 " + removed + " 条记忆（" + who + "）";
+    }
+
+    /** Re-reads memories.json from disk without reconnecting the gateway. */
+    public boolean requestMemoryReload() {
+        Runtime rt = runtime;
+        if (rt == null || rt.memory == null) {
+            return false;
+        }
+        try {
+            lifecycleExecutor.execute(() -> {
+                if (rt != runtime || stopped) {
+                    return;
+                }
+                boolean ok = rt.memory.reload();
+                if (rt.summaries != null) {
+                    rt.summaries.reload();
+                }
+                LOGGER.info("QQAgent memory reloaded by command: {}", ok ? "ok" : "failed (see warnings)");
+            });
+            return true;
+        } catch (RejectedExecutionException e) {
+            return false;
+        }
+    }
+
+    /** Clears persisted/in-memory session history and rolling summaries (keeps long-term memories). */
+    public String memoryClearSessionsText() {
+        Runtime rt = runtime;
+        if (rt == null) {
+            return "QQAgent 未运行，无法清空会话记忆";
+        }
+        if (rt.memory == null) {
+            return "记忆已禁用（config 中 agent.memory.enabled=false）";
+        }
+        rt.conversations.clearSessions();
+        if (rt.summaries != null) {
+            rt.summaries.clear();
+        }
+        return "已清空会话记忆（最近对话与摘要）；长期记忆保留";
+    }
+
     public String statusText() {
         Runtime rt = runtime;
         QQAgentConfig shown = rt != null ? rt.config : loadedConfig;
@@ -444,6 +629,10 @@ public final class QQAgentServer {
                     .append(" | knowledge=")
                     .append(rt.knowledge == null ? "disabled" : rt.knowledge.lastReport().summary())
                     .append(" | sessions=").append(rt.conversations.size())
+                    .append(" | sessionsPersisted=").append(rt.conversations.persisted())
+                    .append(" | memory=").append(rt.memory == null ? "disabled" : rt.memory.summary())
+                    .append(" | summaries=").append(rt.summaries == null ? 0 : rt.summaries.size())
+                    .append(" | memoryJobs=").append(rt.maintenance == null ? "off" : rt.maintenance.stats())
                     .append(" | authAdmins=").append(rt.authStore.adminCount())
                     .append(" | authPending=").append(rt.authStore.pendingCount())
                     .append(" | bindings=").append(rt.bindStore.count())
@@ -473,6 +662,9 @@ public final class QQAgentServer {
         final QQBindStore bindStore;
         final ToolRegistry tools;
         final KnowledgeBaseStore knowledge;
+        final MemoryStore memory;
+        final MemorySummaryStore summaries;
+        final MemoryMaintenance maintenance;
         final AtomicBoolean active = new AtomicBoolean(true);
 
         Runtime(QQAgentConfig config, QQAgentPrompts.Content prompts) {
@@ -482,15 +674,33 @@ public final class QQAgentServer {
             if (this.knowledge != null) {
                 LOGGER.info("QQAgent knowledge loaded: {}", this.knowledge.lastReport().summary());
             }
+            Path memoryDir = configDir.resolve(QQAgentPrompts.DIR_NAME).resolve(MemoryStore.DIR_NAME);
+            this.memory = config.agent.memory.enabled ? new MemoryStore(memoryDir, config.agent.memory) : null;
+            if (this.memory != null) {
+                LOGGER.info("QQAgent memory loaded: {} (group={}, sessionPersist={}, background={})",
+                        this.memory.summary(), config.agent.memory.group.enabled,
+                        config.agent.memory.session.persist, config.agent.memory.background.enabled);
+            }
+            this.summaries = this.memory != null
+                    ? new MemorySummaryStore(memoryDir,
+                            config.agent.memory.background.maxSummaryChars,
+                            config.agent.memory.background.summaryTtlSeconds,
+                            config.agent.history.maxSessions)
+                    : null;
             this.rateLimiter = new RateLimiter(
                     config.agent.rateLimit.cooldownSeconds,
                     config.agent.rateLimit.perUserPerMinute,
                     config.agent.rateLimit.perGroupPerMinute);
+            Path sessionsFile = this.memory != null && config.agent.memory.session.persist
+                    && config.agent.history.enabled ? memoryDir.resolve(ConversationStore.FILE_NAME) : null;
+            int sessionTtlSeconds = sessionsFile != null
+                    ? config.agent.memory.session.ttlSeconds : config.agent.history.ttlSeconds;
             this.conversations = new ConversationStore(
                     config.agent.history.enabled,
                     config.agent.history.maxMessages,
-                    config.agent.history.ttlSeconds,
-                    config.agent.history.maxSessions);
+                    sessionTtlSeconds,
+                    config.agent.history.maxSessions,
+                    sessionsFile);
             try {
                 this.authStore = QQAuthStore.load(configDir);
             } catch (Exception e) {
@@ -518,6 +728,11 @@ public final class QQAgentServer {
             if (this.knowledge != null) {
                 toolList.add(new KnowledgeListTool(this.knowledge));
                 toolList.add(new KnowledgeReadTool(this.knowledge));
+            }
+            if (this.memory != null) {
+                toolList.add(new MemorySaveTool(this.memory));
+                toolList.add(new MemorySearchTool(this.memory));
+                toolList.add(new MemoryForgetTool(this.memory));
             }
             if (config.agent.tools.execute_game_command) {
                 GameCommandCatalog commandCatalog = new GameCommandCatalog(config.agent.gameCommands);
@@ -549,8 +764,11 @@ public final class QQAgentServer {
             ToolExecutor toolExecutor = new ToolExecutor(
                     tools, server, server::execute, Duration.ofSeconds(config.agent.toolTimeoutSeconds));
             AgentModel model = new OpenAiAgentModel(config.llm);
+            this.maintenance = this.memory != null && config.agent.memory.background.enabled
+                    ? new MemoryMaintenance(model, this.memory, this.summaries, this.conversations, config.agent)
+                    : null;
             AgentLoop loop = new AgentLoop(model, tools, toolExecutor, conversations, config.agent, prompts,
-                    this.knowledge);
+                    this.knowledge, this.memory, this.summaries, this.maintenance);
             this.agentCore = new AgentCore(loop, api::sendGroupMessage,
                     config.llm.maxInputCodePoints, config.llm.maxReplyCodePoints,
                     authStore::roleFor, bindStore::bindingsFor);
@@ -567,6 +785,9 @@ public final class QQAgentServer {
             }
             agentCore.close();
             gateway.stop();
+            if (maintenance != null) {
+                maintenance.close();
+            }
             agentExecutor.shutdownNow();
         }
 

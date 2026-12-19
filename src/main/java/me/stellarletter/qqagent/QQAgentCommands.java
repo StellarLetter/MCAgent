@@ -87,6 +87,24 @@ public final class QQAgentCommands {
                                 .then(Commands.argument("id", StringArgument.word())
                                         .then(Commands.argument("name", StringArgument.greedyString())
                                                 .executes(QQAgentCommands::kbCreate)))))
+                .then(Commands.literal("memory")
+                        .requires(MANAGE)
+                        .executes(context -> memoryStatus(context, true))
+                        .then(Commands.literal("list")
+                                .executes(context -> memoryList(context, ""))
+                                .then(Commands.argument("keyword", StringArgument.greedyString())
+                                        .executes(context -> memoryList(context,
+                                                StringArgument.getString(context, "keyword")))))
+                        .then(Commands.literal("forget")
+                                .then(Commands.argument("id", StringArgument.word())
+                                        .executes(QQAgentCommands::memoryForget)))
+                        .then(Commands.literal("purge")
+                                .then(Commands.argument("target", StringArgument.word())
+                                        .executes(context -> memoryPurge(context, false))
+                                        .then(Commands.literal("confirm")
+                                                .executes(context -> memoryPurge(context, true)))))
+                        .then(Commands.literal("reload").executes(QQAgentCommands::memoryReload))
+                        .then(Commands.literal("clear-sessions").executes(QQAgentCommands::memoryClearSessions)))
                 .then(Commands.literal("auth")
                         .requires(CONSOLE_ONLY)
                         .executes(QQAgentCommands::authUsage)
@@ -113,7 +131,8 @@ public final class QQAgentCommands {
             if (!text.isEmpty()) {
                 text.append(" | ");
             }
-            text.append("/qqagent status | reload | kb [list|reload|create <id> <名称>]");
+            text.append("/qqagent status | reload | kb [list|reload|create <id> <名称>] | "
+                    + "memory [list [关键词]|forget <id>|purge <玩家名|groupOpenId|memberOpenId> [confirm]|reload|clear-sessions]");
         }
         if (CONSOLE_ONLY.test(source)) {
             if (!text.isEmpty()) {
@@ -243,6 +262,72 @@ public final class QQAgentCommands {
             return 0;
         }
         reply(context.getSource(), result.message() + "（知识库重载已提交；用 /qqagent kb list 查看）");
+        return 1;
+    }
+
+    private static int memoryStatus(CommandContext<CommandSourceStack> context, boolean detail) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        reply(context.getSource(), server.memoryStatusText(detail));
+        return 1;
+    }
+
+    private static int memoryList(CommandContext<CommandSourceStack> context, String keyword) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        reply(context.getSource(), server.memoryListText(keyword, 20));
+        return 1;
+    }
+
+    private static int memoryForget(CommandContext<CommandSourceStack> context) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        String id = StringArgument.getString(context, "id");
+        reply(context.getSource(), server.memoryForgetText(id));
+        return 1;
+    }
+
+    private static int memoryPurge(CommandContext<CommandSourceStack> context, boolean confirm) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        String target = StringArgument.getString(context, "target");
+        reply(context.getSource(), server.memoryPurgeText(target, confirm));
+        return 1;
+    }
+
+    private static int memoryReload(CommandContext<CommandSourceStack> context) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        if (!server.requestMemoryReload()) {
+            context.getSource().sendFailure(Component.literal("[QQAgent] 记忆未启用或 QQAgent 未运行，无法重载"));
+            return 0;
+        }
+        reply(context.getSource(), "已提交记忆重载（不重连 QQ 网关）；稍后用 /qqagent memory 查看结果");
+        return 1;
+    }
+
+    private static int memoryClearSessions(CommandContext<CommandSourceStack> context) {
+        QQAgentServer server = QQAgentServer.get();
+        if (server == null) {
+            context.getSource().sendFailure(Component.literal("QQAgent 尚未初始化（服务器还没启动完成？）"));
+            return 0;
+        }
+        reply(context.getSource(), server.memoryClearSessionsText());
         return 1;
     }
 
