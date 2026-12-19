@@ -6,4 +6,4 @@ pluginManagement {
     }
 }
 
-rootProject.name = "qqagent"
+rootProject.name = "mcagent"

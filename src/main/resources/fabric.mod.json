@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "id": "qqagent",
+  "id": "mcagent",
   "version": "${version}",
-  "name": "QQAgent",
+  "name": "MCAgent",
   "description": "Lightweight server-side QQ group agent: official QQ Bot API + native tool-calling LLM, file-based prompts, progressive-disclosure hot-reloadable knowledge bases (game knowledge, per-command entries required before execution, server knowledge), read-only server tools, whitelisted game commands, console-approved QQ authentication with per-turn /sudo authorization, in-game player-approved QQ-to-Minecraft account binding, short-term memory, rate limits, and live reload.",
   "authors": ["cosmos"],
   "contact": {},
   "license": "MIT",
   "environment": "server",
   "entrypoints": {
-    "main": ["me.stellarletter.qqagent.QQAgentMod"]
+    "main": ["me.stellarletter.mcagent.MCAgentMod"]
   },
   "depends": {
     "fabricloader": ">=0.20.1",

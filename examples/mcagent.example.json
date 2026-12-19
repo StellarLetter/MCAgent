@@ -1,0 +1,122 @@
+{
+  "enabled": false,
+  "appId": "<APPID>",
+  "appSecret": "<APPSECRET>",
+  "tokenBase": "https://bots.qq.com",
+  "apiBase": "https://api.sgroup.qq.com",
+  "allowedGroupOpenIds": [],
+  "llm": {
+    "baseUrl": "https://api.deepseek.com",
+    "apiKey": "<MODEL_API_KEY>",
+    "model": "deepseek-chat",
+    "timeoutSeconds": 20,
+    "maxOutputTokens": 2048,
+    "disableThinking": false,
+    "reasoningEffort": "",
+    "maxReplyCodePoints": 160,
+    "maxInputCodePoints": 1200
+  },
+  "agent": {
+    "maxSteps": 4,
+    "maxToolCalls": 4,
+    "requestTimeoutSeconds": 30,
+    "toolTimeoutSeconds": 2,
+    "detailedLog": true,
+    "detailedLogFile": "logs/mcagent-detailed.log",
+    "history": {
+      "enabled": true,
+      "maxMessages": 8,
+      "ttlSeconds": 600,
+      "maxSessions": 256
+    },
+    "rateLimit": {
+      "cooldownSeconds": 3,
+      "perUserPerMinute": 6,
+      "perGroupPerMinute": 12
+    },
+    "tools": {
+      "get_server_status": true,
+      "list_players": true,
+      "execute_game_command": true,
+      "request_qq_auth": true,
+      "request_qq_bind": true,
+      "workspace": true
+    },
+    "gameCommands": {
+      "commands": [
+        {
+          "id": "list",
+          "description": "列出当前在线玩家",
+          "command": "list"
+        },
+        {
+          "id": "say",
+          "description": "向全服广播一条消息",
+          "command": "say {message}",
+          "arguments": {
+            "message": {
+              "description": "广播内容",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        },
+        {
+          "id": "time_query",
+          "description": "查询当前世界时间",
+          "command": "time query time"
+        }
+      ]
+    },
+    "knowledge": {
+      "enabled": true,
+      "requireReadBeforeCommand": true,
+      "autoReload": true,
+      "maxEntryChars": 6000
+    },
+    "memory": {
+      "enabled": true,
+      "core": {
+        "maxEntries": 12,
+        "maxChars": 1200,
+        "maxGroupEntries": 6,
+        "maxGroupChars": 600
+      },
+      "search": {
+        "maxResults": 12
+      },
+      "limits": {
+        "maxTextCodePoints": 500,
+        "maxEntriesPerUser": 50,
+        "maxEntriesPerGroup": 100,
+        "maxTotalEntries": 10000
+      },
+      "session": {
+        "persist": true,
+        "ttlSeconds": 86400
+      },
+      "group": {
+        "enabled": true
+      },
+      "background": {
+        "enabled": true,
+        "everyMessages": 4,
+        "summarize": true,
+        "extract": true,
+        "maxSummaryChars": 500,
+        "summaryTtlSeconds": 2592000,
+        "maxCandidates": 5,
+        "dailyAddQuota": 0,
+        "timeoutSeconds": 20
+      }
+    },
+    "workspace": {
+      "rootDir": "mcagent/workspace",
+      "maxReadBytes": 16384,
+      "maxWriteBytes": 16384,
+      "maxFiles": 500,
+      "maxTotalBytes": 2097152
+    }
+  }
+}
