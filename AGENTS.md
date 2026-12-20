@@ -88,5 +88,6 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - 记忆不是权限：认证、绑定、`/sudo` 只由 `QQAuthStore` / `QQBindStore` / 服务端判定；不要把 `MemoryStore` 接入这些判断。
 - 隐私：`config/mcagent/memory/` 下含 QQ openid、对话摘要与用户事实；`config/mcagent/game-messages/` 含玩家名、UUID 与游戏聊天；`logs/mcagent-detailed.log` 含消息全文。这些都是运行数据，不进 git、不公开分享。
 - 群全量消息与主动激活（0.10.0）：`config/mcagent/group-messages/` 与 `config/mcagent/proactive-state.json` 是运行数据（前者含 QQ 消息与 openid），不进 git、不公开分享。全量消息的写盘与“是否提到机器人”的模型判断只在独立低优先级线程 `MCAgent-GroupMessages` 上进行（网关回调只入队，不占网关/主线程）；命中后在原 `MCAgent-Worker` 上执行主动轮次（`AgentRequest.proactive=true`、系统强制 `sudo=false`，不解析 `/sudo` 前缀）；`send_group_message` 只在 QQ 主动轮可见/可用（游戏主动轮用 `send_game_message`，两者按 `AgentRequest.isGame()` 互斥），目标渠道取自服务端请求，模型只能传 `text`；主动消息不带 `msg_id`，必须经 `ProactiveMessageLimiter`（Bot 30/分默认、群 20/分、群 1000/日）并支持平台错误码回显。模型未调用该工具时不向群里发任何文本，主动轮失败不回复兜底消息。
+- 群 @ 事件（0.14.0）：QQ 现在把群 @ 消息作为 `GROUP_MESSAGE_CREATE` 推送，`mentions[].is_you=true` 标记 @ 机器人；网关把这类消息按 @ 直接轮处理（即使 `groupMessages.enabled=false`）并去掉正文里机器人自己的 `<@...>` 标签，`GROUP_AT_MESSAGE_CREATE` 继续兼容，两种事件同时到达按 `msg_id` 去重。全量路径仍会拿到该消息（落盘作上下文），但已按 @ 处理的消息不参与激活判断。
 - 配置文件含密钥（`config/mcagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
 - 发现本文件与现状不符时顺手修正，并在提交信息里说明。

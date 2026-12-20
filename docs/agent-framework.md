@@ -8,7 +8,7 @@
 
 v0.1 的链路是：
 
-1. `QQGatewayClient` 收到 `GROUP_AT_MESSAGE_CREATE`；
+1. `QQGatewayClient` 收到群 @ 消息（`GROUP_AT_MESSAGE_CREATE`，或 0.14.0 起 QQ 新协议下 `GROUP_MESSAGE_CREATE` 且 `mentions[].is_you=true`）；
 2. `MCAgentServer` 只做群白名单、消息去重、单线程队列；
 3. `AgentCore` 调一次模型，让模型返回 `{"action":"online_count"}` 或 `{"action":"reply","reply":"..."}`；
 4. 在线人数由 `OnlineCountProvider` 回服务端线程读取；其余用模型短回复；
@@ -45,7 +45,7 @@ QQ 群
   │ WSS
   ▼
 QQGatewayClient（现有）
-  │ GROUP_AT_MESSAGE_CREATE
+  │ 群 @ 事件（GROUP_AT_MESSAGE_CREATE / GROUP_MESSAGE_CREATE + is_you）
   ▼
 MCAgentServer（现有）
   ├─ allowedGroupOpenIds / 去重
@@ -390,7 +390,7 @@ v0.2 的安全性依赖“工具面小”：
 
 ## 19. v0.10.0 增补：群全量消息与主动激活
 
-- **事件**：网关在 `GROUP_AT_MESSAGE_CREATE` 之外处理 `GROUP_MESSAGE_CREATE`（intent 仍为 `1<<25`）；后者只是保存/判断，不直接回复。@ 事件与全量事件共用消息 id，@ 事件处理过的消息不参与激活判断。
+- **事件**：网关在 `GROUP_AT_MESSAGE_CREATE` 之外处理 `GROUP_MESSAGE_CREATE`（intent 仍为 `1<<25`）；后者默认只是保存/判断，不直接回复。@ 事件与全量事件共用消息 id，@ 事件处理过的消息不参与激活判断。0.14.0 起 QQ 把群 @ 也推为 `GROUP_MESSAGE_CREATE`（`mentions[].is_you=true`）：网关把这类消息按 @ 直接轮交给 `messageHandler`（同时仍交给全量路径落盘/判断，判断时按已处理 id 跳过），并去掉正文里机器人自己的 `<@...>` 标签；旧的 `GROUP_AT_MESSAGE_CREATE` 继续兼容。
 - **存储**：`GroupMessageStore` 按群写 `config/mcagent/group-messages/<group_openid>.jsonl`（`maxMessages` 条上限、去重、原子裁剪、坏行跳过）；文件含 QQ 消息与 OpenID，属运行数据。
 - **判断与触发**：`GroupActivationService` 在 `MCAgent-GroupMessages` 低优先级线程上按 `batchSeconds` 窗口批量调用模型（无工具、共享 `llm` 配置），输入称呼清单、上下文与本批新消息，只接受 `{"ids":[...]}`；命中后经同群冷却、群白名单、`RateLimiter` 与 worker 队列，在 `MCAgent-Worker` 上执行主动轮次。
 - **主动轮次**：`AgentRequest.proactive=true`、`sudo=false`；系统提示追加【主动激活】规则块；模型只有调用 `send_group_message`（`availableFor` 仅主动轮、`runsOnServerThread()=false`）才发送，最终文字不发送；只有实际发出文本才写会话历史与后台记忆维护。工具目标群取自请求，模型只提供 `text`。

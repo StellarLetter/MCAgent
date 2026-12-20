@@ -1,6 +1,7 @@
 package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,5 +167,65 @@ class GroupAtMessageTest {
         assertEquals(1, message.parts().size());
         assertEquals("x.png", message.attachments().get(0).filename());
         assertEquals("[附件：图片 x.png]", message.displayText());
+    }
+
+    @Test
+    void groupMessageMarksBotMentionAndStripsOnlyItsTag() {
+        JsonObject d = JsonParser.parseString("""
+                {
+                  "id": "m2",
+                  "group_openid": "g1",
+                  "content": " <@!BOT_OPENID> 你好 <@OTHER_MEMBER> ",
+                  "mentions": [
+                    {"id": "BOT_OPENID", "member_openid": "BOT_MEMBER", "is_you": true, "scope": "single"},
+                    {"id": "OTHER_MEMBER", "is_you": false, "scope": "single"}
+                  ],
+                  "author": {"member_openid": "u1", "member_nickname": "小明"}
+                }
+                """).getAsJsonObject();
+
+        GroupAtMessage message = GroupAtMessage.from(d);
+
+        assertTrue(message.mentionsBot());
+        assertEquals("你好 <@OTHER_MEMBER>", message.content());
+    }
+
+    @Test
+    void groupMessageMentioningOnlyMembersDoesNotSetMentionsBot() {
+        JsonObject d = JsonParser.parseString("""
+                {
+                  "id": "m3",
+                  "group_openid": "g1",
+                  "content": "MCAgent 在吗 <@OTHER_MEMBER>",
+                  "mentions": [
+                    {"id": "OTHER_MEMBER", "is_you": false, "scope": "single"}
+                  ],
+                  "author": {"member_openid": "u1", "member_nickname": "小明"}
+                }
+                """).getAsJsonObject();
+
+        GroupAtMessage message = GroupAtMessage.from(d);
+
+        assertFalse(message.mentionsBot());
+        assertEquals("MCAgent 在吗 <@OTHER_MEMBER>", message.content());
+    }
+
+    @Test
+    void mentionOnlyTagBecomesEmptyContentWhenItIsTheBot() {
+        JsonObject d = JsonParser.parseString("""
+                {
+                  "id": "m4",
+                  "group_openid": "g1",
+                  "content": "<@BOT_OPENID>",
+                  "mentions": [{"id": "BOT_OPENID", "is_you": true, "scope": "single"}],
+                  "author": {"member_openid": "u1"}
+                }
+                """).getAsJsonObject();
+
+        GroupAtMessage message = GroupAtMessage.from(d);
+
+        assertTrue(message.mentionsBot());
+        assertEquals("", message.content());
+        assertTrue(message.parts().isEmpty());
     }
 }

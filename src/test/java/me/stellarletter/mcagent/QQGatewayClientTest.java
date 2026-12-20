@@ -65,70 +65,34 @@ class QQGatewayClientTest {
         }
     }
 
-    @Test
-    void connectsIdentifiesAndReceivesGroupAtMessage() throws Exception {
-        webSocketServer = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-        int wsPort = webSocketServer.getLocalPort();
-        AtomicReference<JsonObject> identify = new AtomicReference<>();
+    private static final String AT_EVENT = "{\"op\":0,\"s\":2,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"d\":{"
+            + "\"id\":\"test-message-id\",\"group_openid\":\"test-group-openid\","
+            + "\"content\":\"在线几个人？\",\"author\":{"
+            + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}";
 
-        socketThread = new Thread(() -> serveOneWebSocket(wsPort, identify), "fake-qq-gateway");
-        socketThread.setDaemon(true);
-        socketThread.start();
+    private static final String FULL_EVENT = "{\"op\":0,\"s\":2,\"t\":\"GROUP_MESSAGE_CREATE\",\"d\":{"
+            + "\"id\":\"full-message-id\",\"group_openid\":\"test-group-openid\","
+            + "\"content\":\"MCAgent 在吗 <@other-member>\","
+            + "\"timestamp\":\"2026-12-20T00:00:00+08:00\",\"author\":{"
+            + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}";
 
-        httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        executor = Executors.newSingleThreadExecutor();
-        httpServer.setExecutor(executor);
-        httpServer.createContext("/app/getAppAccessToken", exchange -> {
-            exchange.getRequestBody().readAllBytes();
-            sendJson(exchange, "{\"access_token\":\"test-access-token\",\"expires_in\":7200}");
-        });
-        httpServer.createContext("/gateway", exchange ->
-                sendJson(exchange, "{\"url\":\"ws://127.0.0.1:" + wsPort + "/websocket\"}"));
-        httpServer.start();
+    private static final String MENTION_EVENT = "{\"op\":0,\"s\":2,\"t\":\"GROUP_MESSAGE_CREATE\",\"d\":{"
+            + "\"id\":\"mention-message-id\",\"group_openid\":\"test-group-openid\","
+            + "\"content\":\" <@!BOT_OPENID> 在线几个人？\",\"mentions\":["
+            + "{\"id\":\"BOT_OPENID\",\"member_openid\":\"BOT_MEMBER\",\"is_you\":true,\"scope\":\"single\"}"
+            + "],\"timestamp\":\"2026-12-20T00:00:00+08:00\",\"author\":{"
+            + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}";
 
-        MCAgentConfig config = new MCAgentConfig();
-        config.appId = "test-app";
-        config.appSecret = "test-secret";
-        config.tokenBase = "http://127.0.0.1:" + httpServer.getAddress().getPort();
-        config.apiBase = "http://127.0.0.1:" + httpServer.getAddress().getPort();
-        HttpClient http = HttpClient.newHttpClient();
-        TokenManager tokens = new TokenManager(config, http);
-        QQApiClient api = new QQApiClient(config, tokens, http);
-
-        CompletableFuture<GroupAtMessage> received = new CompletableFuture<>();
-        QQGatewayClient gateway = new QQGatewayClient(config, tokens, api, received::complete, (g, e) -> {});
-        try {
-            gateway.start();
-            GroupAtMessage message = received.get(10, TimeUnit.SECONDS);
-
-            assertNotNull(message);
-            assertEquals("test-message-id", message.id());
-            assertEquals("test-group-openid", message.groupOpenId());
-            assertEquals("test-member-openid", message.memberOpenId());
-            assertEquals("测试群友", message.nickname());
-            assertEquals("在线几个人？", message.content());
-            assertTrue(gateway.isConnected());
-
-            JsonObject identifyPayload = identify.get();
-            assertNotNull(identifyPayload);
-            assertEquals("QQBot test-access-token", identifyPayload.getAsJsonObject("d").get("token").getAsString());
-            assertEquals(1 << 25, identifyPayload.getAsJsonObject("d").get("intents").getAsInt());
-        } finally {
-            gateway.stop();
-        }
+    private record Harness(QQGatewayClient gateway, AtomicReference<JsonObject> identify,
+                           CompletableFuture<GroupAtMessage> at, CompletableFuture<GroupAtMessage> full) {
     }
 
-    @Test
-    void receivesFullGroupMessageOnSeparateHandlerWithTimestamp() throws Exception {
+    /** Starts a fake QQ gateway that sends one event after Identify. */
+    private Harness startGateway(String eventLine) throws Exception {
         webSocketServer = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
         int wsPort = webSocketServer.getLocalPort();
         AtomicReference<JsonObject> identify = new AtomicReference<>();
-        String fullEvent = "{\"op\":0,\"s\":2,\"t\":\"GROUP_MESSAGE_CREATE\",\"d\":{"
-                + "\"id\":\"full-message-id\",\"group_openid\":\"test-group-openid\","
-                + "\"content\":\"MCAgent 在吗 <@other-member>\","
-                + "\"timestamp\":\"2026-12-20T00:00:00+08:00\",\"author\":{"
-                + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}";
-        socketThread = new Thread(() -> serveOneWebSocket(wsPort, identify, fullEvent), "fake-qq-gateway-full");
+        socketThread = new Thread(() -> serveOneWebSocket(wsPort, identify, eventLine), "fake-qq-gateway");
         socketThread.setDaemon(true);
         socketThread.start();
 
@@ -155,25 +119,67 @@ class QQGatewayClientTest {
         CompletableFuture<GroupAtMessage> fullReceived = new CompletableFuture<>();
         QQGatewayClient gateway = new QQGatewayClient(config, tokens, api,
                 atReceived::complete, fullReceived::complete, (group, event) -> { });
+        return new Harness(gateway, identify, atReceived, fullReceived);
+    }
+
+    @Test
+    void connectsIdentifiesAndReceivesGroupAtMessage() throws Exception {
+        Harness harness = startGateway(AT_EVENT);
         try {
-            gateway.start();
-            GroupAtMessage message = fullReceived.get(10, TimeUnit.SECONDS);
+            harness.gateway().start();
+            GroupAtMessage message = harness.at().get(10, TimeUnit.SECONDS);
+
+            assertNotNull(message);
+            assertEquals("test-message-id", message.id());
+            assertEquals("test-group-openid", message.groupOpenId());
+            assertEquals("test-member-openid", message.memberOpenId());
+            assertEquals("测试群友", message.nickname());
+            assertEquals("在线几个人？", message.content());
+            assertFalse(message.mentionsBot());
+            assertTrue(harness.gateway().isConnected());
+
+            JsonObject identifyPayload = harness.identify().get();
+            assertNotNull(identifyPayload);
+            assertEquals("QQBot test-access-token", identifyPayload.getAsJsonObject("d").get("token").getAsString());
+            assertEquals(1 << 25, identifyPayload.getAsJsonObject("d").get("intents").getAsInt());
+        } finally {
+            harness.gateway().stop();
+        }
+    }
+
+    @Test
+    void receivesFullGroupMessageOnSeparateHandlerWithTimestamp() throws Exception {
+        Harness harness = startGateway(FULL_EVENT);
+        try {
+            harness.gateway().start();
+            GroupAtMessage message = harness.full().get(10, TimeUnit.SECONDS);
 
             assertEquals("full-message-id", message.id());
             assertEquals("test-group-openid", message.groupOpenId());
             assertEquals("MCAgent 在吗 <@other-member>", message.content());
             assertEquals("2026-12-20T00:00:00+08:00", message.timestamp());
-            assertFalse(atReceived.isDone());
+            assertFalse(message.mentionsBot());
+            assertFalse(harness.at().isDone());
         } finally {
-            gateway.stop();
+            harness.gateway().stop();
         }
     }
 
-    private void serveOneWebSocket(int port, AtomicReference<JsonObject> identify) {
-        serveOneWebSocket(port, identify, "{\"op\":0,\"s\":2,\"t\":\"GROUP_AT_MESSAGE_CREATE\",\"d\":{"
-                + "\"id\":\"test-message-id\",\"group_openid\":\"test-group-openid\","
-                + "\"content\":\"在线几个人？\",\"author\":{"
-                + "\"member_openid\":\"test-member-openid\",\"member_nickname\":\"测试群友\",\"bot\":false}}}");
+    @Test
+    void groupMessageCreateThatMentionsBotIsAlsoDeliveredAsDirectMessage() throws Exception {
+        Harness harness = startGateway(MENTION_EVENT);
+        try {
+            harness.gateway().start();
+            GroupAtMessage message = harness.at().get(10, TimeUnit.SECONDS);
+
+            assertEquals("mention-message-id", message.id());
+            assertTrue(message.mentionsBot());
+            assertEquals("在线几个人？", message.content());
+            // Full-message storage still sees it; the @ round wins over activation.
+            assertEquals("mention-message-id", harness.full().get(10, TimeUnit.SECONDS).id());
+        } finally {
+            harness.gateway().stop();
+        }
     }
 
     private void serveOneWebSocket(int port, AtomicReference<JsonObject> identify, String eventLine) {
