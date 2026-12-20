@@ -1074,6 +1074,7 @@ public final class MCAgentServer {
                             ? MCAgentServer.gameBindings(this.bindStore, member)
                             : this.bindStore.bindingsFor(group, member),
                     attachments);
+            this.agentCore.setPromptDir(configDir);
             this.groupActivation = this.groupMessages != null
                     ? new GroupActivationService(config.llm, config.groupMessages.activation,
                             this.groupMessages, model, MCAgentServer.this::wasHandledAsAt,

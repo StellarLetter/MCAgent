@@ -13,11 +13,15 @@ import java.util.List;
  * text reply. It also never carries sudo authorization. {@code images} are
  * prepared attachment images (already downloaded/resized on the worker thread)
  * for this turn only; they are never persisted in conversation history.
+ * {@code promptOverride} is the content of the debug prompt file named by a
+ * QQ {@code /prompt} message; when non-null it replaces the whole system prompt
+ * and conversation history is neither read nor written for that round.
  */
 public record AgentRequest(String messageId, String groupOpenId, String memberOpenId,
                            String nickname, String content, QQAuthRole authRole, boolean sudo,
                            RequestKnowledge knowledge, List<QQBindStore.Binding> bindings,
-                           boolean proactive, List<AttachmentProcessor.ImageInput> images) {
+                           boolean proactive, List<AttachmentProcessor.ImageInput> images,
+                           String promptOverride) {
     /** Synthetic channel id used for in-game chat rounds (never a real QQ group_openid). */
     public static final String GAME_GROUP_ID = "mcagent:game-chat";
 
@@ -29,6 +33,20 @@ public record AgentRequest(String messageId, String groupOpenId, String memberOp
         knowledge = knowledge == null ? new RequestKnowledge() : knowledge;
         bindings = bindings == null ? List.of() : List.copyOf(bindings);
         images = images == null ? List.of() : List.copyOf(images);
+    }
+
+    public AgentRequest(String messageId, String groupOpenId, String memberOpenId,
+                        String nickname, String content, QQAuthRole authRole, boolean sudo,
+                        RequestKnowledge knowledge, List<QQBindStore.Binding> bindings,
+                        boolean proactive, List<AttachmentProcessor.ImageInput> images) {
+        this(messageId, groupOpenId, memberOpenId, nickname, content, authRole, sudo, knowledge,
+                bindings, proactive, images, null);
+    }
+
+    /** Same request with a debug system-prompt override (replaces the system prompt this round). */
+    public AgentRequest withPromptOverride(String prompt) {
+        return new AgentRequest(messageId, groupOpenId, memberOpenId, nickname, content, authRole, sudo,
+                knowledge, bindings, proactive, images, prompt);
     }
 
     public AgentRequest(String messageId, String groupOpenId, String memberOpenId,

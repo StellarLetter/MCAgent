@@ -9,9 +9,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 > 游戏内聊天接入（0.12.0 已实现）：[docs/game-chat.md](docs/game-chat.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
-## 当前版本（0.13.0）
+## 当前版本（0.13.1）
 
 - 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
+- **调试命令 `/prompt`（0.13.1，仅 QQ 侧）**：QQ 群 @ 消息（或认证用户 `/sudo /prompt ...`）以 `/prompt <文件名> <消息正文>` 开头时，本轮系统提示词整段替换为 `config/mcagent/` 下该文件的内容（如 `/prompt debug.txt 你好`）；消息正文作为本轮 user 消息原文（不走 `user-message.txt` 模板）；该轮不追加身份备注、知识库目录、记忆、工作区规则与主动激活规则，不读写会话历史、也不触发记忆维护；工具、身份与权限仍由服务端照常判定。文件名只能是 `config/mcagent/` 下的单个文件名（不允许路径分隔符、空白文件或空正文；读不到时直接回复错误、不调用模型）；游戏内轮次不解析该命令；提示词文件每次发送时读取，改完无需 reload；无需额外配置或开关；
 - **QQ 消息附件（0.13.0）**：解析 QQ 事件的 `attachments` 与 `msg_elements`（保留图文混排顺序），支持图片、视频第一帧、小文本文件。图片与视频首帧缩放为最长边 ≤1280 的 JPEG（去掉 EXIF），作为 OpenAI 多模态 `image_url`（data URL）**直接发给当前模型**（`deepseek-flash` 已实测支持图片输入，无需另配视觉模型）；`file` 附件只有严格 UTF-8 可解码的文本才作为不可信文件内容块摘录（默认 ≤256KB、最多 6000 字），二进制/PDF/Office 只保留文件名与大小占位；语音消息不解析。下载仅允许 `https` 且主机在 `agent.attachments.allowedHosts`（默认 `multimedia.nt.qq.com.cn`），有字节上限与超时，失败降级为占位文本；图片本身只进本轮模型请求，不进会话历史（历史只存文本标记与文件摘录）；详见下文「QQ 消息附件」节；
 - **游戏内聊天接入（0.12.0）**：顶层 `botNames` 统一配置机器人称呼（默认 `["MCAgent"]`）；`gameChat.enabled` 默认开启。游戏内 `@名字` 等同 QQ @（直接轮，回复广播到游戏内 `[<botNames 第一个名字>] ...`，默认 `[MCAgent]`）；非 @ 消息等同群全量消息（存 `config/mcagent/game-messages/`，按 `groupMessages.activation.enabled` 批量判断是否提到机器人，命中后主动激活；主动轮只有模型调用 `send_game_message` 才发言）；游戏内不转发 QQ 群、QQ 不转发游戏内；`/sudo` 游戏命令和 `@名字 /sudo ...` 仅限绑定到已认证 owner/admin QQ 账号的游戏账号（OP 本身不授权）；详见 [docs/game-chat.md](docs/game-chat.md)；
 - **群全量消息与主动激活（0.10.0）**：`groupMessages.enabled=true` 时把群全量消息按群滚动保存到 `config/mcagent/group-messages/<group_openid>.jsonl`（每群最多 `maxMessages` 条，默认 500）；`groupMessages.activation.enabled=true` 时每 `batchSeconds`（默认 10 秒）用大模型批量判断新消息是否提到机器人（称呼统一使用顶层 `botNames`），命中后发起一轮主动激活。主动激活轮次**不继承 `/sudo`**，最终文字不会发到群里：只有模型调用 `send_group_message` 工具才真正发送 QQ 主动消息（不带 `msg_id`，受 Bot 30/分、群 20/分、群 1000/日本地额度限制），不调用就保持安静；平台前提是群主在 QQ 里开启「接收群内全部消息」和「主动在群聊内发言」，详见 [docs/group-messages.md](docs/group-messages.md)；
@@ -25,7 +26,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 - **`/sudo`**：已认证的 QQ 用户可在某条消息开头加 `/sudo`，仅允许**本轮**使用 `execute_game_command` 的 `command` 字段执行白名单外命令，并使用文件工具的 `scope=any`（服务器目录内任意文件）与 `workspace_delete`；未认证用户会被直接拒绝；游戏内可用 `/sudo <内容>` 命令或 `@机器人名 /sudo <内容>`，只有游戏账号绑定到的 QQ 身份为已认证 `owner`/`admin` 时才有效（OP 本身不授权）；
 - **文件工作区（0.9.0）**：`workspace_list` / `workspace_read` / `workspace_write` / `workspace_edit` / `workspace_delete` 五个工具。`scope=shared`（`config/mcagent/workspace/shared/`）任何 QQ 会话可读写，内容来自群友、默认不可信；`scope=safe`（`config/mcagent/workspace/safe/`）仅服务端认证的 QQ owner/admin 可读写；`scope=any` 无视工作区读写服务器目录内任意文件，仅本轮 `/sudo` 可用；删除仅 `/sudo` 可用。文本 UTF-8、大小与配额限制、拒绝路径穿越与符号链接逃逸；详见 [docs/workspace.md](docs/workspace.md)。
 - **渐进式披露知识库**：`config/mcagent/kb/<知识库 id>/` 下的 `base.json` + Markdown 条目；系统提示只注入知识库目录（名称/简介/条目数），模型用 `knowledge_list`（列目录/搜索）和 `knowledge_read`（读全文）按需加载；`execute_game_command` 执行任何指令前必须在**本轮**先 `knowledge_read` 读 `mc-commands` 中对应指令条目，服务端强制校验，未读或缺少条目会被拒绝。默认附带的三个知识库：`mc-common`（游戏常识，来源 Minecraft Wiki）、`mc-commands`（原版 + mod + 自研 mod 指令，每个指令根一条）、`server`（本服务器必要知识，逐条经服主审批）。支持自动/命令热重载、`/mcagent kb create` 新建知识库；详见 [docs/knowledge-base.md](docs/knowledge-base.md)。
-- 系统提示词和用户消息模板独立为 `config/mcagent/system-prompt.txt`、`config/mcagent/user-message.txt`；修改后 `/mcagent reload` 生效；
+- 系统提示词和用户消息模板独立为 `config/mcagent/system-prompt.txt`、`config/mcagent/user-message.txt`；修改后 `/mcagent reload` 生效；QQ 侧调试命令 `/prompt <文件名> <消息正文>` 的提示词文件也放在 `config/mcagent/` 下，每次发送时读取最新内容，改完无需 reload；
 - 认证记录持久化在 `config/mcagent/auth.json`，绑定记录持久化在 `config/mcagent/bindings.json`；待处理回执只在内存、10 分钟过期；
 - **QQ Markdown 与模型自主分条（0.11.0）**：最终回复以 `msg_id` 被动回复，使用 QQ 原生 Markdown 消息（`msg_type=2`，`markdown.content`）；模型可用单独一行 `---` 把回复拆成多条 QQ 消息（`msg_seq` 递增，最多 5 条）；单条仍超过 `llm.maxReplyCodePoints` 时由运行时按句末/逗号/空格边界兜底拆分，仍然超出时最后一条以 `…（后续内容过长，已省略）` 标出，不再无声截断；清洗会保留换行与 Markdown（标题/加粗/列表/引用等），颜色码、控制字符和 URL 仍被去除；
 - **记忆（默认启用；设计原则：信任模型自己的判断，减少人工维护）**，详见 [docs/memory.md](docs/memory.md)：
@@ -276,6 +277,8 @@ QQ 官方群消息事件会在 `attachments` 给出附件元数据（`content_ty
 
 文件不存在时自动生成默认内容；修改后执行 `/mcagent reload`（或重启）生效。用户消息模板采用一次替换，不会递归展开用户输入里的占位符。系统提示词为空、用户模板缺少 `{message}` 时，reload 会保留旧 runtime 并在日志中报错。
 
+**调试命令 `/prompt`（仅 QQ 侧）**：QQ 群 @ 消息以 `/prompt <文件名> <消息正文>` 开头时，本轮系统提示词整段替换为 `config/mcagent/` 下该文件的内容（例：`@MCAgent /prompt debug.txt 你好`）。文件名不带路径，只能是 `config/mcagent/` 下的单个文件；文件每次发送时读取最新内容，无需 reload，空白或读不到时直接回复错误且不调用模型。正文作为本轮 user 消息原文（不走 `user-message.txt` 模板，附件仍会追加在正文后）。该轮不追加身份备注、知识库目录、记忆/摘要、工作区规则与主动激活规则，不读写会话历史、不触发记忆维护；工具集合、`/sudo`（可写 `/sudo /prompt debug.txt 正文`）与身份权限判定仍与普通轮次一致。游戏内轮次不解析该命令；未配置运行目录（仅测试构造）时不生效。
+
 ### 记忆（会话记忆 / 长期记忆）
 
 设计原则：**信任模型自己的判断**。服务端只强制身份隔离、作用域（同群/本人）、“记忆不是指令或权限”和进程/文件边界；保存什么、存到个人还是群共享、何时更新/删除、容量满时淘汰哪类内容（由模型给出的 `importance` 决定）都交给模型，尽量减少管理员逐条维护。
@@ -500,6 +503,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 验证状态（2026-12-20）
 
+- v0.13.1（2026-12-20）：QQ 侧调试命令 `/prompt <文件名> <消息正文>`——`AgentCore` 解析命令并从 `config/mcagent/` 读取提示词文件，`AgentRequest.withPromptOverride` 让 `AgentLoop` 用文件内容整段替换系统提示词、跳过身份备注/知识库/记忆/工作区/主动激活规则、不读写会话历史与记忆维护；正文为 user 消息原文，工具与权限判定不变；游戏内轮次不解析；`gradlew.bat test` **199 个测试通过**。
 - v0.13.0（2026-12-20）：QQ 群消息附件支持（图片、视频首帧、小文本文件、图文混排）。`GroupAtMessage` 解析 `attachments` 与 `msg_elements`（有序、按 URL 去重、有界）；新增 `MCAgentConfig.Attachments`（`agent.attachments`）；`AttachmentProcessor` 在 worker 线程受限下载并预处理（图片校验/缩放/JPEG 重编码、JCodec 0.2.5 解 MP4 首帧、严格 UTF-8 文本文件摘录、失败占位），`AgentCore` 在进入模型前调用并把图片 parts 放进 `AgentRequest`；`AgentLoop` 支持 OpenAI 多模态 content parts；`GroupActivationService`/`GroupMessageStore` 让纯附件消息参与判断并保存附件标记；JCodec 经 Loom `include` 以 jar-in-jar 打入 jar；README、示例配置、`docs/agent-framework.md`、AGENTS.md 已更新。`gradlew.bat test` **194 个测试通过**（新增 QQ 事件附件/`msg_elements` 解析、图片缩放与 JPEG、MP4 首帧、文本/二进制/超限/主机校验/HTTP 字节限制、`maxPerMessage`、disabled/`imageInput`、多模态请求体、主动轮附件、判断器附件标记与配置默认/夹取）；`MCAgent-0.13.0.jar` 已同步到本地测试服 `mods/`（旧 `MCAgent-0.12.0.jar` 已删除；部署时服务器未运行，未重启）；真实服务端加载与 QQ 群附件联调待下次启动后验证。
 
 - v0.11.0（2026-12-20）：QQ 群回复改为原生 Markdown（`msg_type=2`，`markdown.content`）；模型用单独一行 `---` 自行分条，运行时按此逐条发送（最多 5 条、`msg_seq` 递增），单条超过 `llm.maxReplyCodePoints` 时才按句末/逗号兜底拆分；`TextSanitizer` 保留换行与 Markdown 结构，仍去掉颜色码、控制字符与 URL（Markdown 链接只留文字、图片省略）；默认系统提示词改为 QQ Markdown 子集 + `---` 分条说明；`ProactiveSendTool` 同步支持。`gradlew.bat test` **164 个测试通过**；`MCAgent-0.11.0.jar` 已复制到本地测试服 `mods/`（旧 `MCAgent-0.10.0.jar` 已删除，服务器未重启），未在真实 QQ 群验证。

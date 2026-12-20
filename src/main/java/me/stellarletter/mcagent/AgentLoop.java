@@ -74,7 +74,20 @@ public final class AgentLoop {
     public String run(AgentRequest request) throws Exception {
         long deadlineNanos = System.nanoTime() + config.requestTimeoutSeconds * 1_000_000_000L;
         ConversationStore.Key key = new ConversationStore.Key(request.groupOpenId(), request.memberOpenId());
+        boolean debugPrompt = request.promptOverride() != null;
 
+        if (debugPrompt) {
+            // Debug prompt round (QQ /prompt <file> <text>): the file's content is the whole
+            // system prompt; tools and server-side permissions are unchanged, but no identity
+            // note, knowledge catalog, memory, workspace rules or history are added, and the
+            // round is not recorded in conversation history or memory maintenance.
+            List<JsonObject> messages = new ArrayList<>();
+            messages.add(message("system", request.promptOverride()));
+            messages.add(userMessage(request.content(), request.images()));
+            DetailedLog.event("prompt", "message=" + request.messageId()
+                    + " debugPrompt=true system=" + DetailedLog.clip(request.promptOverride(), 8000));
+            return runModel(request, key, messages, tools.specs(request), deadlineNanos, false);
+        }
         List<JsonObject> messages = new ArrayList<>();
         String systemPrompt = prompts.systemPrompt();
         if (knowledge != null) {
@@ -134,7 +147,12 @@ public final class AgentLoop {
                 request.images()));
 
         DetailedLog.event("prompt", "message=" + request.messageId() + " system=" + DetailedLog.clip(systemPrompt, 8000));
-        List<ToolSpec> toolSpecs = tools.specs(request);
+        return runModel(request, key, messages, tools.specs(request), deadlineNanos, true);
+    }
+
+    /** Runs the model/tool loop; {@code recordHistory} is false for debug prompt rounds. */
+    private String runModel(AgentRequest request, ConversationStore.Key key, List<JsonObject> messages,
+                            List<ToolSpec> toolSpecs, long deadlineNanos, boolean recordHistory) throws Exception {
         StringBuilder sentText = new StringBuilder();
         int toolCallsUsed = 0;
         for (int step = 1; step <= config.maxSteps; step++) {
@@ -169,7 +187,7 @@ public final class AgentLoop {
                     String sent = sentText.toString().trim();
                     DetailedLog.event("proactive", "message=" + request.messageId()
                             + " sent=" + !sent.isEmpty() + " text=" + DetailedLog.clip(sent, 4000));
-                    if (!sent.isEmpty()) {
+                    if (!sent.isEmpty() && recordHistory) {
                         if (config.history.enabled) {
                             conversations.appendExchange(key, request.content(), sent, System.currentTimeMillis());
                         }
@@ -177,7 +195,7 @@ public final class AgentLoop {
                             maintenance.afterExchange(key, request.messageId());
                         }
                     }
-                } else {
+                } else if (recordHistory) {
                     if (config.history.enabled) {
                         conversations.appendExchange(key, request.content(), finalText, System.currentTimeMillis());
                     }
