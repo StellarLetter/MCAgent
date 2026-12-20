@@ -17,7 +17,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 
 ## 2. 全量消息落盘
 
-- 入口：`QQGatewayClient` 处理 `GROUP_MESSAGE_CREATE`（字段与 @ 事件一致，`content` 保留 `<@member_openid>` / `<@all>`），交给 `MCAgentServer.onFullMessage`。
+- 入口：`QQGatewayClient` 处理 `GROUP_MESSAGE_CREATE`（字段与 @ 事件一致，`content` 保留 `<@member_openid>` / `<@all>`），交给 `MCAgentServer.onFullMessage`。其中 `mentions[].is_you=true` 的消息（QQ 0.14.0 起的新协议把群 @ 也推成这个事件）会同时按 @ 直接轮处理：正文去掉机器人自己的标签，仍写入全量存储作上下文，但因已按 @ 处理而不参与激活判断。
 - 过滤：沿用 `allowedGroupOpenIds`（留空为发现模式）；`author.bot=true` 的机器人消息被丢弃；空内容不参与判断；同一消息 id 只存一次。
 - 存储：`config/mcagent/group-messages/<group_openid>.jsonl`，每行一条：
 
@@ -35,9 +35,9 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 
 1. 新消息在 `MCAgent-GroupMessages` 线程上写入存储，并按群放入缓冲；
 2. 每 `batchSeconds`（默认 10 秒）对每个有新消息的群做一次判断；没有新消息时不调用模型，窗口内最多判断 50 条新消息（超出时最旧的只保存不判断，记 `full-message-overflow` 日志）；
-3. 判断请求使用同一套 `llm` 配置（共享 API key 与模型），不带工具，输入是机器人称呼（顶层 `botNames`，默认 `["MCAgent"]`）+ 最近 12 条上下文（`new=false`）+ 本批新消息（`new=true`）。提示明确要求不要把 `<@...>` 当作机器人（@ 机器人由 `GROUP_AT_MESSAGE_CREATE` 单独处理）、讨论机器人话题不算、拿不准不算，只输出 `{"ids":["..."]}`；
+3. 判断请求使用同一套 `llm` 配置（共享 API key 与模型），不带工具，输入是机器人称呼（顶层 `botNames`，默认 `["MCAgent"]`）+ 最近 12 条上下文（`new=false`）+ 本批新消息（`new=true`）。提示明确要求不要把 `<@...>` 当作机器人（@ 机器人的消息由系统单独处理，不作为候选出现）、讨论机器人话题不算、拿不准不算，只输出 `{"ids":["..."]}`；
 4. 模型失败或输出无法解析时不激活任何消息，只记 `judgeFailures` 与详细日志；
-5. 已经通过 `GROUP_AT_MESSAGE_CREATE` 到达的消息 id 不参与激活（@ 消息仍走原流程并被动回复，即使网关两种事件都推送，也不会触发两轮）；
+5. 已经按 @ 处理的消息 id（`GROUP_AT_MESSAGE_CREATE`，或 `GROUP_MESSAGE_CREATE` 且 `mentions[].is_you=true`）不参与激活（@ 消息走原流程并被动回复，即使网关两种事件都推送，也不会触发两轮）；
 6. 命中的消息按顺序检查：同一消息不重复激活、同群 `cooldownSeconds`（默认 30 秒）、服务端群白名单、现有 `RateLimiter`（与 @ 消息共用冷却/每分钟限额）、`MCAgent-Worker` 队列容量；全部通过后投递一个主动轮次。
 
 判断由时间窗口限流（每群最多每 `batchSeconds` 一次调用），活跃群也只会按窗口产生调用；判断调用同样消耗模型 token，不需要时把 `activation.enabled` 设为 `false`。

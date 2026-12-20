@@ -213,29 +213,40 @@ public final class QQGatewayClient {
                 lastError = "";
                 reconnectAttempts.set(0);
                 LOGGER.info("MCAgent gateway READY");
+                DetailedLog.event("gateway", "READY");
             }
             case "GROUP_AT_MESSAGE_CREATE" -> {
                 GroupAtMessage message = GroupAtMessage.from(d);
                 if (message != null) {
+                    DetailedLog.event("gateway", "dispatch t=" + type + " id=" + message.id());
                     messageHandler.accept(message);
                 }
             }
             case "GROUP_MESSAGE_CREATE" -> {
-                // Full-group messages only arrive after the group owner enables
-                // "receive all group messages" for this bot.
+                // QQ now silently pushes group @-mentions as GROUP_MESSAGE_CREATE with
+                // mentions[].is_you=true (the old GROUP_AT_MESSAGE_CREATE is still
+                // accepted). Route those as direct @ rounds even when the full-group
+                // message feature is off; all messages keep the full-message path.
                 GroupAtMessage message = GroupAtMessage.from(d);
                 if (message != null) {
+                    DetailedLog.event("gateway", "dispatch t=" + type + " id=" + message.id()
+                            + " mentionsBot=" + message.mentionsBot());
+                    if (message.mentionsBot()) {
+                        messageHandler.accept(message);
+                    }
                     fullMessageHandler.accept(message);
                 }
             }
             case "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT" -> {
                 String groupOpenId = d == null ? "" : GroupAtMessage.str(d, "group_openid", "");
                 if (!groupOpenId.isBlank()) {
+                    DetailedLog.event("gateway", "dispatch t=" + type + " group=" + groupOpenId);
                     groupHandler.accept(groupOpenId, type);
                 }
             }
             default -> {
                 // C2C and other events are deliberately not handled by this mod.
+                DetailedLog.event("gateway", "unhandled t=" + type);
             }
         }
     }

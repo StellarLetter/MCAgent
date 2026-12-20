@@ -5,6 +5,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -16,18 +18,29 @@ import com.google.gson.JsonObject;
  * order from QQ's {@code msg_elements} (or {@code content} plus top-level
  * {@code attachments} when no elements are present). Attachments are metadata
  * only: their bytes are never fetched here.
+ *
+ * <p>QQ now pushes group @-mentions as GROUP_MESSAGE_CREATE with
+ * {@code mentions[].is_you=true}; {@code mentionsBot} records that flag and the
+ * bot's own {@code <@...>} tag is removed from {@code content}.</p>
  */
 public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
                              String nickname, String content, String timestamp,
-                             List<Part> parts) {
+                             List<Part> parts, boolean mentionsBot) {
     /** Hard bound for one event; real messages are far smaller. */
     static final int MAX_PARTS = 64;
     static final int MAX_ATTACHMENTS = 16;
     private static final int MAX_ELEMENT_DEPTH = 4;
+    private static final Pattern MENTION_TAG = Pattern.compile("<@!?([^>\\s]+)>");
 
     public GroupAtMessage {
         content = content == null ? "" : content;
         parts = parts == null ? List.of() : List.copyOf(parts);
+    }
+
+    public GroupAtMessage(String id, String groupOpenId, String memberOpenId,
+                          String nickname, String content, String timestamp,
+                          List<Part> parts) {
+        this(id, groupOpenId, memberOpenId, nickname, content, timestamp, parts, false);
     }
 
     public GroupAtMessage(String id, String groupOpenId, String memberOpenId,
@@ -148,8 +161,9 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
             nickname = "群友";
         }
         String timestamp = str(d, "timestamp", "");
+        Set<String> botMentionIds = botMentionIds(d);
 
-        List<Part> parts = buildParts(d);
+        List<Part> parts = buildParts(d, botMentionIds);
         StringBuilder text = new StringBuilder();
         for (Part part : parts) {
             if (part.attachment() == null && !part.text().isBlank()) {
@@ -160,17 +174,57 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
             }
         }
         return new GroupAtMessage(id, groupOpenId, memberOpenId, nickname,
-                text.toString().trim(), timestamp, parts);
+                text.toString().trim(), timestamp, parts, !botMentionIds.isEmpty());
     }
 
-    private static List<Part> buildParts(JsonObject d) {
+    /** OpenIDs of {@code mentions[]} entries whose {@code is_you} marks this bot. */
+    private static Set<String> botMentionIds(JsonObject d) {
+        JsonArray mentions = array(d, "mentions");
+        if (mentions == null) {
+            return Set.of();
+        }
+        Set<String> ids = new HashSet<>();
+        for (JsonElement element : mentions) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject mention = element.getAsJsonObject();
+            if (!"true".equalsIgnoreCase(str(mention, "is_you", ""))) {
+                continue;
+            }
+            for (String key : List.of("member_openid", "id")) {
+                String value = str(mention, key, "").trim();
+                if (!value.isEmpty()) {
+                    ids.add(value);
+                }
+            }
+        }
+        return ids;
+    }
+
+    /** Removes the bot's own mention tags while keeping tags for other members. */
+    private static String stripBotMentions(String text, Set<String> botIds) {
+        if (text.isEmpty() || botIds.isEmpty()) {
+            return text;
+        }
+        Matcher matcher = MENTION_TAG.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            String replacement = botIds.contains(matcher.group(1)) ? "" : matcher.group();
+            matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(out);
+        return out.toString().trim();
+    }
+
+    private static List<Part> buildParts(JsonObject d, Set<String> botIds) {
         List<Part> parts = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
         JsonArray elements = array(d, "msg_elements");
         if (elements != null) {
             for (JsonElement element : elements) {
                 if (element.isJsonObject()) {
-                    collectElement(element.getAsJsonObject(), parts, seenUrls, 0);
+                    collectElement(element.getAsJsonObject(), parts, seenUrls, 0, botIds);
                 }
                 if (parts.size() >= MAX_PARTS) {
                     break;
@@ -178,7 +232,7 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
             }
         }
         if (parts.isEmpty()) {
-            String text = str(d, "content", "").trim();
+            String text = stripBotMentions(str(d, "content", ""), botIds);
             if (!text.isEmpty()) {
                 parts.add(Part.text(text));
             }
@@ -194,11 +248,11 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
     }
 
     private static void collectElement(JsonObject element, List<Part> parts,
-                                       Set<String> seenUrls, int depth) {
+                                       Set<String> seenUrls, int depth, Set<String> botIds) {
         if (parts.size() >= MAX_PARTS) {
             return;
         }
-        String text = str(element, "content", "").trim();
+        String text = stripBotMentions(str(element, "content", ""), botIds);
         if (!text.isEmpty()) {
             parts.add(Part.text(text));
         }
@@ -212,7 +266,7 @@ public record GroupAtMessage(String id, String groupOpenId, String memberOpenId,
         if (nested != null && depth < MAX_ELEMENT_DEPTH) {
             for (JsonElement child : nested) {
                 if (child.isJsonObject()) {
-                    collectElement(child.getAsJsonObject(), parts, seenUrls, depth + 1);
+                    collectElement(child.getAsJsonObject(), parts, seenUrls, depth + 1, botIds);
                 }
                 if (parts.size() >= MAX_PARTS) {
                     return;

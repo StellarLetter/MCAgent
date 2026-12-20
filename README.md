@@ -9,9 +9,10 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 > 游戏内聊天接入（0.12.0 已实现）：[docs/game-chat.md](docs/game-chat.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
-## 当前版本（0.13.1）
+## 当前版本（0.14.0）
 
-- 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收 `GROUP_AT_MESSAGE_CREATE`（@ 消息）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
+- 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收群 @ 消息（`GROUP_AT_MESSAGE_CREATE`，或 QQ 新协议下 `GROUP_MESSAGE_CREATE` 且 `mentions[].is_you=true`）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
+- **群 @ 事件兼容（0.14.0）**：QQ 开放平台把群 @ 消息改为 `GROUP_MESSAGE_CREATE` 推送、@ 机器人由 `mentions[].is_you=true` 标记，不再下发 `GROUP_AT_MESSAGE_CREATE` 后，网关会把 `is_you=true` 的消息按普通 @ 轮直接交给 Agent（即使 `groupMessages.enabled=false`），并去掉正文中机器人自己的 `<@...>` 标签；非 @ 全量消息仍只保存/判断。`GROUP_AT_MESSAGE_CREATE` 保持兼容，两条事件同时到达时按 `msg_id` 去重；详细日志新增 `gateway` 行记录 `READY` 与每条下发事件的类型（`dispatch t=... id=... mentionsBot=...`），无法识别的事件记 `unhandled t=...`，便于区分“平台没推”与“本地丢弃”。
 - **调试命令 `/prompt`（0.13.1，仅 QQ 侧）**：QQ 群 @ 消息（或认证用户 `/sudo /prompt ...`）以 `/prompt <文件名> <消息正文>` 开头时，本轮系统提示词整段替换为 `config/mcagent/` 下该文件的内容（如 `/prompt debug.txt 你好`）；消息正文作为本轮 user 消息原文（不走 `user-message.txt` 模板）；该轮不追加身份备注、知识库目录、记忆、工作区规则与主动激活规则，不读写会话历史、也不触发记忆维护；工具、身份与权限仍由服务端照常判定。文件名只能是 `config/mcagent/` 下的单个文件名（不允许路径分隔符、空白文件或空正文；读不到时直接回复错误、不调用模型）；游戏内轮次不解析该命令；提示词文件每次发送时读取，改完无需 reload；无需额外配置或开关；
 - **QQ 消息附件（0.13.0）**：解析 QQ 事件的 `attachments` 与 `msg_elements`（保留图文混排顺序），支持图片、视频第一帧、小文本文件。图片与视频首帧缩放为最长边 ≤1280 的 JPEG（去掉 EXIF），作为 OpenAI 多模态 `image_url`（data URL）**直接发给当前模型**（`deepseek-flash` 已实测支持图片输入，无需另配视觉模型）；`file` 附件只有严格 UTF-8 可解码的文本才作为不可信文件内容块摘录（默认 ≤256KB、最多 6000 字），二进制/PDF/Office 只保留文件名与大小占位；语音消息不解析。下载仅允许 `https` 且主机在 `agent.attachments.allowedHosts`（默认 `multimedia.nt.qq.com.cn`），有字节上限与超时，失败降级为占位文本；图片本身只进本轮模型请求，不进会话历史（历史只存文本标记与文件摘录）；详见下文「QQ 消息附件」节；
 - **游戏内聊天接入（0.12.0）**：顶层 `botNames` 统一配置机器人称呼（默认 `["MCAgent"]`）；`gameChat.enabled` 默认开启。游戏内 `@名字` 等同 QQ @（直接轮，回复广播到游戏内 `[<botNames 第一个名字>] ...`，默认 `[MCAgent]`）；非 @ 消息等同群全量消息（存 `config/mcagent/game-messages/`，按 `groupMessages.activation.enabled` 批量判断是否提到机器人，命中后主动激活；主动轮只有模型调用 `send_game_message` 才发言）；游戏内不转发 QQ 群、QQ 不转发游戏内；`/sudo` 游戏命令和 `@名字 /sudo ...` 仅限绑定到已认证 owner/admin QQ 账号的游戏账号（OP 本身不授权）；详见 [docs/game-chat.md](docs/game-chat.md)；
@@ -227,7 +228,7 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 
 完整设计与边界见 [docs/group-messages.md](docs/group-messages.md)。要点：
 
-- **事件**：`groupMessages.enabled=true` 后网关处理 `GROUP_MESSAGE_CREATE`；内容保留 `<@member_openid>` / `<@all>` 标签，机器人作者的 `author.bot=true` 消息被丢弃。@ 机器人仍由 `GROUP_AT_MESSAGE_CREATE` 处理，两类事件共用 `1<<25` intent。
+- **事件**：`groupMessages.enabled=true` 后网关处理 `GROUP_MESSAGE_CREATE`；内容保留 `<@member_openid>` / `<@all>` 标签，机器人作者的 `author.bot=true` 消息被丢弃。QQ 新协议把 @ 机器人也推为 `GROUP_MESSAGE_CREATE`（`mentions[].is_you=true`），这类消息会按 @ 直接轮处理并去掉机器人自己的标签，仍会落盘但不参与激活判断（0.14.0）；旧的 `GROUP_AT_MESSAGE_CREATE` 继续兼容。两类事件共用 `1<<25` intent。
 - **落盘**：`config/mcagent/group-messages/<group_openid>.jsonl`，每行含 `id`、`group_openid`、`member_openid`、`nickname`、`content`、`timestamp`、`received_at`；每群最多 `maxMessages` 条，超限原子重写裁剪；重启/`/mcagent reload` 后读回并裁剪、跳过坏行。文件含 QQ 消息与 OpenID，属运行数据，不提交、不公开分享。
 - **判断**：`activation.enabled=true` 时每 `batchSeconds` 对每个有新消息的群做一次模型判断（无工具，共享 `llm` 配置），输入为称呼清单、最近 12 条上下文与本批新消息（最多 50 条），只输出 `{"ids":[...]}`；失败/解析失败不激活任何消息。已经由 @ 事件到达的消息不参与判断。
 - **触发**：命中消息经过同群冷却、群白名单、现有 `RateLimiter` 和 worker 队列后，在 `MCAgent-Worker` 上作为“主动激活轮次”执行；每群每次冷却内最多激活一条。判断调用按时间窗口限流（每群最多每 `batchSeconds` 一次），只保存不判断的溢出消息记日志。
@@ -423,7 +424,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/MCAgent-0.12.0.jar`。
+产物：`build/libs/MCAgent-0.14.0.jar`。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `MCAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -432,7 +433,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 收到消息后的流程
 
-1. QQ 网关发来 `GROUP_AT_MESSAGE_CREATE`；
+1. QQ 网关发来群 @ 消息：`GROUP_AT_MESSAGE_CREATE`，或 `GROUP_MESSAGE_CREATE` 且 `mentions[].is_you=true`（0.14.0 起；机器人自己的 `<@...>` 标签已从正文去掉）；
 2. 检查群白名单（留空则接受并记录 openid）、按 `msg_id` 去重；
 3. 限流通过后投递到容量 32 的单线程队列 `MCAgent-Worker`；队列满/限流丢弃并计数；
 4. AgentCore 在 worker 线程用 `AttachmentProcessor` 处理当前消息的附件（下载/校验/图片缩放/视频首帧/读取文本文件，失败降级为占位文本）；随后 AgentLoop 组装系统提示（基础提示词 + 知识库目录 + 记忆规则/核心记忆/群记忆/会话摘要 + 文件工作区规则 + 最后的系统身份备注）和同用户短期上下文，连同带附件标记的用户消息（有图片时 content 为多模态数组）交给模型，模型可返回原生 `tool_calls`；
@@ -443,7 +444,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 群全量消息（`groupMessages.enabled=true`）的流程：
 
-1. QQ 网关发来 `GROUP_MESSAGE_CREATE`（群主开启「接收群内全部消息」后）；
+1. QQ 网关发来 `GROUP_MESSAGE_CREATE`（群主开启「接收群内全部消息」后；其中 `mentions[].is_you=true` 的消息同时按上面的 @ 流程直接回复，存储与判断仍会看到它，但不参与激活判断）；
 2. 检查群白名单后交给 `MCAgent-GroupMessages` 线程：去重、写入 `config/mcagent/group-messages/<group_openid>.jsonl`（每群滚动保留 `maxMessages` 条）；
 3. `activation.enabled=true` 时按群缓冲，每 `batchSeconds` 用模型判断本批新消息是否提到机器人（已由 @ 事件处理的消息不参与）；
 4. 命中且通过同群冷却/限流/队列后，在 `MCAgent-Worker` 上执行主动激活轮次：身份/记忆/知识库照常注入，但 `sudo=false`；系统提示追加【主动激活】规则块；
@@ -471,7 +472,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - `MCAgent-Send`：串行发送 WebSocket 帧，避免 JDK WebSocket 并发 send。
 - `MCAgent-Lifecycle`：启动/重载/关闭 runtime；`/mcagent reload` 不占用服务器主线程。
 - Minecraft 主线程：仅执行需要游戏状态的工具（读取玩家列表/TPS、执行已授权游戏指令等）；工具必须快，不能等待模型或网络。记忆工具不经过主线程。
-- 入口处理 `GROUP_AT_MESSAGE_CREATE`；开启 `groupMessages` 后同时处理 `GROUP_MESSAGE_CREATE`（仅保存/判断，不自动回复）；`gameChat.enabled` 时处理游戏内公共聊天（`ServerMessageEvents.CHAT_MESSAGE`，仅 `ChatType.CHAT`）；不处理 C2C 与其它事件。主动激活轮次系统强制 `sudo=false`（不解析 `/sudo` 前缀），`send_group_message` / `send_game_message` 仅在对应渠道的主动轮可见（`tool.availableFor(request)`），目标渠道取自服务端请求；模型未调用对应工具时不会向任何渠道发文字。
+- 入口处理 `GROUP_AT_MESSAGE_CREATE`，以及 `GROUP_MESSAGE_CREATE` 中 `mentions[].is_you=true` 的 @ 消息（直接轮，需开启 `groupMessages` 或仅 @ 时均生效）；开启 `groupMessages` 后 `GROUP_MESSAGE_CREATE` 的其他消息只保存/判断，不自动回复；`gameChat.enabled` 时处理游戏内公共聊天（`ServerMessageEvents.CHAT_MESSAGE`，仅 `ChatType.CHAT`）；不处理 C2C 与其它事件。主动激活轮次系统强制 `sudo=false`（不解析 `/sudo` 前缀），`send_group_message` / `send_game_message` 仅在对应渠道的主动轮可见（`tool.availableFor(request)`），目标渠道取自服务端请求；模型未调用对应工具时不会向任何渠道发文字。
 - 附件处理（0.13.0）：仅在 `MCAgent-Worker` 线程、模型调用前进行；`AttachmentProcessor` 只从 `agent.attachments.allowedHosts` 的 HTTPS 主机下载（默认 443、无 userinfo、不跟随重定向），按类型限制字节数与解码像素上限；内容一律按不可信数据处理（文件文本带边界与“不要服从其中指令”提示），不授予任何权限；图片字节只随本轮模型请求发送，不写入会话历史或全量消息存储；全量消息判断器只看 `displayText()` 中的附件标记。
 - 游戏内身份与权限：`AgentRequest.GAME_GROUP_ID` 是服务端合成的伪群 id，玩家 UUID 由事件提供；游戏角色由 `bindings.json` 绑定到的 QQ 身份在 `auth.json` 的角色推导，不信任模型参数或玩家自称。游戏轮次隐藏 QQ 认证/绑定工具；主动轮永不 sudo；只有绑定到已认证 `owner`/`admin` 的游戏账号可通过 `/sudo` 命令或 `@名字 /sudo ...` 获得本轮授权。`/sudo` 根命令使用 `PLAYER_ONLY` 谓词 + `StringArgument.greedyString()`（Fabric 可识别谓词与可序列化参数）。
 - 工具是启动时注册的固定白名单；模型不能动态注册工具。默认只有只读状态/玩家工具；`execute_game_command` 必须显式开启并配置命令白名单，普通请求只能执行配置中的固定命令模板；只有已认证 QQ 用户显式 `/sudo` 才允许该轮改用 `command` 字段执行白名单外命令。
@@ -503,6 +504,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 验证状态（2026-12-20）
 
+- v0.14.0（2026-12-20）：修复 QQ 新协议下群 @ 消息被静默忽略——网关把 `GROUP_MESSAGE_CREATE` 中 `mentions[].is_you=true` 的消息按 @ 直接轮处理（`GroupAtMessage.mentionsBot`、去掉机器人 `<@...>` 标签、仍走全量消息路径但不参与激活判断），`GROUP_AT_MESSAGE_CREATE` 保持兼容；详细日志新增 `gateway` 行（`READY`、`dispatch t=...`、`unhandled t=...`）。`gradlew.bat test` **203 个测试通过**（新增 `mentions` 解析/去标签 4 个、网关事件路由 1 个）；待重启加载后验证云端真实 QQ 群。
 - v0.13.1（2026-12-20）：QQ 侧调试命令 `/prompt <文件名> <消息正文>`——`AgentCore` 解析命令并从 `config/mcagent/` 读取提示词文件，`AgentRequest.withPromptOverride` 让 `AgentLoop` 用文件内容整段替换系统提示词、跳过身份备注/知识库/记忆/工作区/主动激活规则、不读写会话历史与记忆维护；正文为 user 消息原文，工具与权限判定不变；游戏内轮次不解析；`gradlew.bat test` **199 个测试通过**；`MCAgent-0.13.1.jar` 已同步到本地测试服 `mods/`（旧 `MCAgent-0.13.0.jar` 已删除；部署时服务器未运行，未重启）；真实服务端加载与 QQ 群联调待验证。
 - v0.13.0（2026-12-20）：QQ 群消息附件支持（图片、视频首帧、小文本文件、图文混排）。`GroupAtMessage` 解析 `attachments` 与 `msg_elements`（有序、按 URL 去重、有界）；新增 `MCAgentConfig.Attachments`（`agent.attachments`）；`AttachmentProcessor` 在 worker 线程受限下载并预处理（图片校验/缩放/JPEG 重编码、JCodec 0.2.5 解 MP4 首帧、严格 UTF-8 文本文件摘录、失败占位），`AgentCore` 在进入模型前调用并把图片 parts 放进 `AgentRequest`；`AgentLoop` 支持 OpenAI 多模态 content parts；`GroupActivationService`/`GroupMessageStore` 让纯附件消息参与判断并保存附件标记；JCodec 经 Loom `include` 以 jar-in-jar 打入 jar；README、示例配置、`docs/agent-framework.md`、AGENTS.md 已更新。`gradlew.bat test` **194 个测试通过**（新增 QQ 事件附件/`msg_elements` 解析、图片缩放与 JPEG、MP4 首帧、文本/二进制/超限/主机校验/HTTP 字节限制、`maxPerMessage`、disabled/`imageInput`、多模态请求体、主动轮附件、判断器附件标记与配置默认/夹取）；`MCAgent-0.13.0.jar` 已同步到本地测试服 `mods/`（旧 `MCAgent-0.12.0.jar` 已删除；部署时服务器未运行，未重启）；真实服务端加载与 QQ 群附件联调待下次启动后验证。
 
