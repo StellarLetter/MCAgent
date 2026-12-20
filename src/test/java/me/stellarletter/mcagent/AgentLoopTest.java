@@ -167,6 +167,33 @@ class AgentLoopTest {
         assertTrue(guestSystem.indexOf("【文件工作区】") < guestSystem.indexOf("系统身份备注：当前"));
     }
 
+    @Test
+    void debugPromptRoundSkipsHistoryAndMemory(@TempDir Path dir) throws Exception {
+        MemoryStore memory = new MemoryStore(dir, new MCAgentConfig.Memory());
+        memory.save(request(), "喜欢红石", MemoryStore.Kind.PREFERENCE, 4, null, null);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentModel model = capturing(requests, finalTurn("我在。"), finalTurn("好"), finalTurn("还在。"));
+        MCAgentConfig.Agent policy = policy(4, 4);
+        ConversationStore conversations = new ConversationStore(true, 8, 600, 256);
+        AgentLoop loop = new AgentLoop(model, registry(), (call, request) -> ToolResult.ok(new JsonObject()),
+                conversations, policy, PROMPTS, null, memory, null, null);
+
+        loop.run(request());
+        loop.run(request().withPromptOverride("DEBUG PROMPT"));
+        loop.run(request());
+
+        List<JsonObject> debugRequest = requests.get(1);
+        assertEquals(2, debugRequest.size());
+        assertEquals("DEBUG PROMPT", debugRequest.get(0).get("content").getAsString());
+        assertEquals("在线几个人？", debugRequest.get(1).get("content").getAsString());
+        String system = requests.get(2).get(0).get("content").getAsString();
+        assertTrue(system.startsWith("system test"));
+        assertTrue(system.contains("## 记忆"));
+        // The debug round read and wrote no history: the third request only sees the first exchange.
+        assertTrue(requests.get(2).stream().anyMatch(m -> "我在。".equals(GroupAtMessage.str(m, "content", ""))));
+        assertTrue(requests.get(2).stream().noneMatch(m -> "好".equals(GroupAtMessage.str(m, "content", ""))));
+    }
+
     private static AgentLoop loop(AgentModel model, ToolInvoker invoker, MCAgentConfig.Agent policy) {
         return new AgentLoop(model, registry(), invoker, new ConversationStore(
                 policy.history.enabled, policy.history.maxMessages, policy.history.ttlSeconds,

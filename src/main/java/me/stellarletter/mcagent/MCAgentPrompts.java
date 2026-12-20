@@ -3,6 +3,7 @@ package me.stellarletter.mcagent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,6 +69,43 @@ public final class MCAgentPrompts {
             throw new IOException("user prompt must contain {message}: " + userFile);
         }
         return new Content(system, user);
+    }
+
+    /**
+     * Reads a debug prompt file named by the QQ {@code /prompt} command, the same way
+     * {@link #load} reads {@code system-prompt.txt}: a plain UTF-8 file that becomes the
+     * whole system prompt for that round. Relative names resolve under
+     * {@code config/mcagent/}; absolute names must stay inside that directory, and
+     * symlinks are resolved before the check. Blank files are rejected.
+     */
+    public static String loadDebugPrompt(Path configDir, String fileName) throws IOException {
+        if (!DIR_NAME.equals(configDir.getFileName() == null ? null : configDir.getFileName().toString())) {
+            configDir = configDir.resolve(DIR_NAME);
+        }
+        Path base = configDir.toRealPath();
+        Path relative;
+        try {
+            relative = Path.of(fileName.trim());
+        } catch (InvalidPathException e) {
+            throw new IOException("prompt file name is not valid", e);
+        }
+        Path candidate = relative.isAbsolute() ? relative : base.resolve(relative);
+        candidate = candidate.toAbsolutePath().normalize();
+        if (!candidate.startsWith(base)) {
+            throw new IOException("提示词文件必须在 " + base.getFileName() + " 目录内");
+        }
+        if (!Files.isRegularFile(candidate)) {
+            throw new IOException("prompt file not found: " + base.relativize(candidate).toString().replace('\\', '/'));
+        }
+        Path real = candidate.toRealPath();
+        if (!real.startsWith(base)) {
+            throw new IOException("提示词文件必须在 " + base.getFileName() + " 目录内");
+        }
+        String prompt = Files.readString(real, StandardCharsets.UTF_8).trim();
+        if (prompt.isBlank()) {
+            throw new IOException("prompt file is empty: " + base.relativize(real).toString().replace('\\', '/'));
+        }
+        return prompt;
     }
 
     /** One-pass substitution so placeholder-looking text inside user input is not re-expanded. */

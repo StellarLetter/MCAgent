@@ -8,6 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,6 +20,7 @@ import java.util.function.BiFunction;
 import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -324,6 +328,115 @@ class AgentCoreTest {
         assertTrue(requests.get(0).stream().anyMatch(message ->
                 "system".equals(message.get("role").getAsString())
                         && message.get("content").getAsString().contains("【主动激活】")));
+    }
+
+    @Test
+    void promptCommandReplacesSystemPromptAndRawMessageForThisRoundOnly(@TempDir Path dir) throws Exception {
+        Path promptDir = dir.resolve("mcagent");
+        Files.createDirectories(promptDir);
+        Files.writeString(promptDir.resolve("debug.txt"), "DEBUG SYSTEM PROMPT", StandardCharsets.UTF_8);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> QQAuthRole.OWNER);
+        core.setPromptDir(dir);
+
+        core.handle(new GroupAtMessage("message-debug", "group-1", "member-1", "小明",
+                "/prompt debug.txt 第一行 第二行"));
+        core.handle(new GroupAtMessage("message-normal", "group-1", "member-1", "小明", "在线几个人？"));
+
+        assertEquals(2, requests.size());
+        List<JsonObject> debug = requests.get(0);
+        assertEquals(2, debug.size());
+        assertEquals("system", debug.get(0).get("role").getAsString());
+        assertEquals("DEBUG SYSTEM PROMPT", debug.get(0).get("content").getAsString());
+        assertEquals("user", debug.get(1).get("role").getAsString());
+        assertEquals("第一行 第二行", debug.get(1).get("content").getAsString());
+        assertTrue(debug.stream().noneMatch(m -> m.get("content").getAsString().contains("群友「")));
+        assertTrue(debug.stream().noneMatch(m -> m.get("content").getAsString().contains("系统身份备注")));
+        // The normal round afterwards is unaffected: default template and no debug text in history.
+        List<JsonObject> normal = requests.get(1);
+        assertTrue(normal.get(0).get("content").getAsString().startsWith("system test"));
+        assertTrue(normal.stream().noneMatch(m -> m.get("content").getAsString().contains("DEBUG SYSTEM PROMPT")));
+        assertTrue(normal.stream().noneMatch(m -> m.get("content").getAsString().contains("第一行")));
+        JsonObject user = normal.get(normal.size() - 1);
+        assertTrue(user.get("content").getAsString().contains("群友「小明」说：在线几个人？"));
+    }
+
+    @Test
+    void promptCommandWorksAfterSudoForAuthenticatedUser() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> QQAuthRole.OWNER);
+        core.setPromptDir(promptDirWith("debug.txt", "DEBUG SYSTEM PROMPT"));
+
+        core.handle(new GroupAtMessage("message-debug", "group-1", "member-1", "小明",
+                "/sudo /prompt debug.txt 你好"));
+
+        assertEquals(1, requests.size());
+        assertEquals("DEBUG SYSTEM PROMPT", requests.get(0).get(0).get("content").getAsString());
+        assertEquals("你好", requests.get(0).get(1).get("content").getAsString());
+    }
+
+    @Test
+    void promptCommandIsIgnoredForInGameRounds() {
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("好的");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null, (group, member) -> List.of());
+        core.setPromptDir(promptDirWith("debug.txt", "DEBUG SYSTEM PROMPT"));
+
+        core.handle(new GroupAtMessage("game-1", AgentRequest.GAME_GROUP_ID,
+                "00000000-0000-0000-0000-00000000000a", "Steve", "/prompt debug.txt 你好"));
+
+        String system = requests.get(0).get(0).get("content").getAsString();
+        assertTrue(system.startsWith("system test"));
+        assertTrue(system.contains("【游戏内聊天】"));
+        JsonObject user = requests.get(0).get(requests.get(0).size() - 1);
+        assertTrue(user.get("content").getAsString().contains("/prompt debug.txt 你好"));
+    }
+
+    @Test
+    void promptCommandWithBadFileOrUsageIsRejectedBeforeTheModel() {
+        AtomicBoolean modelCalled = new AtomicBoolean();
+        List<String> sent = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            modelCalled.set(true);
+            return finalTurn("不应该调用模型");
+        }, null, (group, content, messageId, seq) -> sent.add(content));
+        core.setPromptDir(promptDirWith("empty.txt", "   "));
+
+        core.handle(new GroupAtMessage("m1", "group-1", "member-1", "小明", "/prompt"));
+        core.handle(new GroupAtMessage("m2", "group-1", "member-1", "小明", "/prompt debug.txt"));
+        core.handle(new GroupAtMessage("m3", "group-1", "member-1", "小明", "/prompt missing.txt 你好"));
+        core.handle(new GroupAtMessage("m4", "group-1", "member-1", "小明", "/prompt ../mcagent.json 你好"));
+        core.handle(new GroupAtMessage("m5", "group-1", "member-1", "小明", "/prompt empty.txt 你好"));
+
+        assertFalse(modelCalled.get());
+        assertEquals(5, sent.size());
+        assertTrue(sent.get(0).contains("用法：/prompt"));
+        assertTrue(sent.get(1).contains("用法：/prompt"));
+        assertTrue(sent.get(2).contains("prompt file not found"));
+        assertTrue(sent.get(3).contains("用法：/prompt"));
+        assertTrue(sent.get(4).contains("prompt file is empty"));
+    }
+
+    private static Path promptDirWith(String name, String content) {
+        try {
+            Path dir = Files.createTempDirectory("mcagent-prompts");
+            Files.createDirectories(dir.resolve("mcagent"));
+            Files.writeString(dir.resolve("mcagent").resolve(name), content, StandardCharsets.UTF_8);
+            return dir;
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender) {

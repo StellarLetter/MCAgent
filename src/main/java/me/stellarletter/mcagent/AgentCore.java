@@ -1,5 +1,7 @@
 package me.stellarletter.mcagent;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BiFunction;
 
@@ -25,6 +27,8 @@ public final class AgentCore {
     private final BiFunction<String, String, QQAuthRole> authRoles;
     private final BiFunction<String, String, List<QQBindStore.Binding>> bindings;
     private final AttachmentProcessor attachments;
+    /** Directory holding the debug prompt files readable by the QQ {@code /prompt} command. */
+    private volatile Path promptDir;
     private volatile boolean active = true;
 
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints) {
@@ -54,6 +58,11 @@ public final class AgentCore {
         this.authRoles = authRoles;
         this.bindings = bindings == null ? (group, member) -> List.of() : bindings;
         this.attachments = attachments;
+    }
+
+    /** Enables the QQ-side {@code /prompt} debug command; without it the command is ignored. */
+    public void setPromptDir(Path configDir) {
+        this.promptDir = configDir == null ? null : configDir.resolve(MCAgentPrompts.DIR_NAME);
     }
 
     /** Called when this runtime is being replaced by a reload or server shutdown. */
@@ -96,10 +105,44 @@ public final class AgentCore {
             input = rest;
             sudo = true;
         }
-        DetailedLog.event("request", "message=" + message.id() + " sudo=" + sudo + " input=" + DetailedLog.clip(input, 2000));
+        String debugPrompt = null;
+        String promptText = input;
+        // QQ-side debug command only (in-game rounds never parse it); checked after /sudo so
+        // the authentication decision above already applied.
+        if (promptDir != null && !AgentRequest.GAME_GROUP_ID.equals(message.groupOpenId())
+                && hasPromptPrefix(input)) {
+            // Input is already cleaned (newlines collapsed), so the command is one line:
+            // "/prompt <文件名> <消息正文>"; the file name ends at the first whitespace.
+            String rest = input.substring(7).trim();
+            int split = 0;
+            while (split < rest.length() && !Character.isWhitespace(rest.charAt(split))) {
+                split++;
+            }
+            String fileName = rest.substring(0, split);
+            promptText = rest.substring(split).trim();
+            if (fileName.isEmpty() || promptText.isEmpty() || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0) {
+                DetailedLog.event("reject", "message=" + message.id() + " /prompt usage");
+                send(message, "用法：/prompt <文件名> <消息正文>（如 /prompt debug.txt 你好，文件名相对 config/mcagent/）");
+                return;
+            }
+            try {
+                debugPrompt = MCAgentPrompts.loadDebugPrompt(promptDir, fileName);
+            } catch (IOException | RuntimeException e) {
+                DetailedLog.event("reject", "message=" + message.id() + " /prompt file=" + DetailedLog.clip(fileName, 200)
+                        + " error=" + e.getMessage());
+                send(message, "无法读取提示词文件：" + e.getMessage());
+                return;
+            }
+            input = promptText;
+        }
+        DetailedLog.event("request", "message=" + message.id() + " sudo=" + sudo
+                + (debugPrompt != null ? " debugPrompt=true" : "") + " input=" + DetailedLog.clip(input, 2000));
         AgentRequest request = new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
                 message.nickname(), input, role, sudo, new RequestKnowledge(),
                 bindings.apply(message.groupOpenId(), message.memberOpenId()), false, prepared.images());
+        if (debugPrompt != null) {
+            request = request.withPromptOverride(debugPrompt);
+        }
         try {
             String reply = loop.run(request);
             if (!active) {
@@ -167,10 +210,18 @@ public final class AgentCore {
     }
 
     private static boolean hasSudoPrefix(String text) {
-        if (text.length() < 5 || !text.regionMatches(true, 0, "/sudo", 0, 5)) {
+        return hasCommandPrefix(text, "/sudo");
+    }
+
+    private static boolean hasPromptPrefix(String text) {
+        return hasCommandPrefix(text, "/prompt");
+    }
+
+    private static boolean hasCommandPrefix(String text, String command) {
+        if (text.length() < command.length() || !text.regionMatches(true, 0, command, 0, command.length())) {
             return false;
         }
-        return text.length() == 5 || Character.isWhitespace(text.charAt(5));
+        return text.length() == command.length() || Character.isWhitespace(text.charAt(command.length()));
     }
 
     private void send(GroupAtMessage message, String raw) {
