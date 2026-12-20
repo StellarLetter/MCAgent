@@ -120,7 +120,7 @@ public final class GroupMessageStore {
             return false;
         }
         Entry entry = new Entry(message.id(), message.groupOpenId(), message.memberOpenId(),
-                message.nickname(), message.content() == null ? "" : message.content(),
+                message.nickname(), message.displayText(),
                 message.timestamp() == null ? "" : message.timestamp(), nowMillis);
         boolean rewrite = deque.size() >= maxMessages;
         deque.addLast(entry);

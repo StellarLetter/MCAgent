@@ -2,17 +2,24 @@ package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
+import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 class AgentCoreTest {
@@ -254,6 +261,71 @@ class AgentCoreTest {
         assertTrue(system.contains("【游戏内聊天】"));
     }
 
+    @Test
+    void imageAttachmentIsSentAsMultimodalUserContent() throws Exception {
+        byte[] png = testPng();
+        AttachmentProcessor processor = new AttachmentProcessor(new MCAgentConfig.Attachments(),
+                (uri, maxBytes, timeout) -> png);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("看到了");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null, (group, member) -> List.of(), processor);
+
+        core.handle(new GroupAtMessage("message-image", "group-1", "member-1", "小明", "看看这张", "",
+                List.of(GroupAtMessage.Part.text("看看这张"),
+                        GroupAtMessage.Part.attachment(new GroupAtMessage.Attachment("image/png",
+                                "a.png", "https://multimedia.nt.qq.com.cn/a.png",
+                                png.length, 16, 16)))));
+
+        assertEquals(1, requests.size());
+        JsonObject user = requests.get(0).get(requests.get(0).size() - 1);
+        assertEquals("user", user.get("role").getAsString());
+        JsonArray content = user.getAsJsonArray("content");
+        assertNotNull(content);
+        String text = content.get(0).getAsJsonObject().get("text").getAsString();
+        assertTrue(text.contains("看看这张"));
+        assertTrue(text.contains("[附件1：图片 a.png]"));
+        boolean hasImage = false;
+        for (JsonElement element : content) {
+            JsonObject part = element.getAsJsonObject();
+            if ("image_url".equals(part.get("type").getAsString())) {
+                String url = part.getAsJsonObject("image_url").get("url").getAsString();
+                assertTrue(url.startsWith("data:image/jpeg;base64,"));
+                hasImage = true;
+            }
+        }
+        assertTrue(hasImage);
+    }
+
+    @Test
+    void proactiveRoundWithImageUsesMultimodalContent() throws Exception {
+        byte[] png = testPng();
+        AttachmentProcessor processor = new AttachmentProcessor(new MCAgentConfig.Attachments(),
+                (uri, maxBytes, timeout) -> png);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("");
+        }, null, (group, content, messageId, seq) -> {
+        }, (group, member) -> null, (group, member) -> List.of(), processor);
+
+        core.handleProactive(new GroupAtMessage("message-image", "group-1", "member-1", "小明", "看看这张", "",
+                List.of(GroupAtMessage.Part.text("看看这张"),
+                        GroupAtMessage.Part.attachment(new GroupAtMessage.Attachment("image/png",
+                                "a.png", "https://multimedia.nt.qq.com.cn/a.png",
+                                png.length, 16, 16)))));
+
+        assertEquals(1, requests.size());
+        JsonObject user = requests.get(0).get(requests.get(0).size() - 1);
+        assertEquals("user", user.get("role").getAsString());
+        assertTrue(user.get("content").isJsonArray());
+        assertTrue(requests.get(0).stream().anyMatch(message ->
+                "system".equals(message.get("role").getAsString())
+                        && message.get("content").getAsString().contains("【主动激活】")));
+    }
+
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender) {
         return core(model, invoker, sender, (group, member) -> null);
     }
@@ -266,6 +338,13 @@ class AgentCoreTest {
     private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender,
                                   BiFunction<String, String, QQAuthRole> authRoles,
                                   BiFunction<String, String, List<QQBindStore.Binding>> bindings) {
+        return core(model, invoker, sender, authRoles, bindings, null);
+    }
+
+    private static AgentCore core(AgentModel model, ToolInvoker invoker, ReplySender sender,
+                                  BiFunction<String, String, QQAuthRole> authRoles,
+                                  BiFunction<String, String, List<QQBindStore.Binding>> bindings,
+                                  AttachmentProcessor attachments) {
         AgentTool tool = new AgentTool() {
             @Override
             public ToolSpec spec() {
@@ -283,7 +362,14 @@ class AgentCoreTest {
                 invoker == null ? (call, request) -> ToolResult.ok(new JsonObject()) : invoker,
                 new ConversationStore(true, 8, 600, 256), policy,
                 new MCAgentPrompts.Content("system test", "群友「{nickname}」说：{message}"));
-        return new AgentCore(loop, sender, 1000, 160, authRoles, bindings);
+        return new AgentCore(loop, sender, 1000, 160, authRoles, bindings, attachments);
+    }
+
+    private static byte[] testPng() throws Exception {
+        BufferedImage image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", output);
+        return output.toByteArray();
     }
 
     private static List<JsonObject> snapshot(List<JsonObject> messages) {

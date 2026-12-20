@@ -24,6 +24,7 @@ public final class AgentCore {
     private final int maxReplyCodePoints;
     private final BiFunction<String, String, QQAuthRole> authRoles;
     private final BiFunction<String, String, List<QQBindStore.Binding>> bindings;
+    private final AttachmentProcessor attachments;
     private volatile boolean active = true;
 
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints) {
@@ -39,12 +40,20 @@ public final class AgentCore {
     public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints,
                      BiFunction<String, String, QQAuthRole> authRoles,
                      BiFunction<String, String, List<QQBindStore.Binding>> bindings) {
+        this(loop, sender, maxInputCodePoints, maxReplyCodePoints, authRoles, bindings, null);
+    }
+
+    public AgentCore(AgentLoop loop, ReplySender sender, int maxInputCodePoints, int maxReplyCodePoints,
+                     BiFunction<String, String, QQAuthRole> authRoles,
+                     BiFunction<String, String, List<QQBindStore.Binding>> bindings,
+                     AttachmentProcessor attachments) {
         this.loop = loop;
         this.sender = sender;
         this.maxInputCodePoints = maxInputCodePoints;
         this.maxReplyCodePoints = maxReplyCodePoints;
         this.authRoles = authRoles;
         this.bindings = bindings == null ? (group, member) -> List.of() : bindings;
+        this.attachments = attachments;
     }
 
     /** Called when this runtime is being replaced by a reload or server shutdown. */
@@ -56,13 +65,15 @@ public final class AgentCore {
         if (!active) {
             return;
         }
-        String input = TextSanitizer.cleanInput(message.content(), maxInputCodePoints);
+        AttachmentProcessor.Prepared prepared = prepare(message);
+        String input = prepared.text();
         QQAuthRole role = authRoles.apply(message.groupOpenId(), message.memberOpenId());
         DetailedLog.event("receive", "message=" + message.id()
                 + " group=" + message.groupOpenId()
                 + " member=" + message.memberOpenId()
                 + " nickname=" + DetailedLog.clip(message.nickname(), 40)
                 + " role=" + (role == null ? "none" : role.name())
+                + " images=" + prepared.images().size()
                 + " input=" + DetailedLog.clip(input, 2000));
         boolean sudo = false;
         if (hasSudoPrefix(input)) {
@@ -87,7 +98,8 @@ public final class AgentCore {
         }
         DetailedLog.event("request", "message=" + message.id() + " sudo=" + sudo + " input=" + DetailedLog.clip(input, 2000));
         AgentRequest request = new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
-                message.nickname(), input, role, sudo, bindings.apply(message.groupOpenId(), message.memberOpenId()));
+                message.nickname(), input, role, sudo, new RequestKnowledge(),
+                bindings.apply(message.groupOpenId(), message.memberOpenId()), false, prepared.images());
         try {
             String reply = loop.run(request);
             if (!active) {
@@ -116,16 +128,18 @@ public final class AgentCore {
         if (!active) {
             return;
         }
-        String input = TextSanitizer.cleanInput(message.content(), maxInputCodePoints);
+        AttachmentProcessor.Prepared prepared = prepare(message);
+        String input = prepared.text();
         QQAuthRole role = authRoles.apply(message.groupOpenId(), message.memberOpenId());
         DetailedLog.event("proactive-activate", "message=" + message.id()
                 + " group=" + message.groupOpenId()
                 + " member=" + message.memberOpenId()
                 + " nickname=" + DetailedLog.clip(message.nickname(), 40)
                 + " role=" + (role == null ? "none" : role.name())
+                + " images=" + prepared.images().size()
                 + " input=" + DetailedLog.clip(input, 2000));
         AgentRequest request = AgentRequest.proactive(message, input, role,
-                bindings.apply(message.groupOpenId(), message.memberOpenId()));
+                bindings.apply(message.groupOpenId(), message.memberOpenId()), prepared.images());
         try {
             String reply = loop.run(request);
             if (!active) {
@@ -142,6 +156,14 @@ public final class AgentCore {
                     + "\n" + DetailedLog.stackTrace(e));
             // Deliberately no QQ fallback message in a proactive round.
         }
+    }
+
+    private AttachmentProcessor.Prepared prepare(GroupAtMessage message) {
+        if (attachments != null) {
+            return attachments.prepare(message, maxInputCodePoints);
+        }
+        return new AttachmentProcessor.Prepared(
+                TextSanitizer.cleanInput(message.content(), maxInputCodePoints), List.of());
     }
 
     private static boolean hasSudoPrefix(String text) {

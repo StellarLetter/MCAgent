@@ -156,6 +156,34 @@ class GroupActivationServiceTest {
     }
 
     @Test
+    void attachmentOnlyMessageIsJudgedWithMarker(@TempDir Path dir) {
+        GroupMessageStore store = new GroupMessageStore(dir, 10);
+        List<List<JsonObject>> requests = new ArrayList<>();
+        AgentModel judge = (messages, tools, timeout) -> {
+            requests.add(snapshot(messages));
+            return finalTurn("{\"ids\":[\"m-att\"]}");
+        };
+        List<GroupAtMessage> activated = new ArrayList<>();
+        GroupActivationService service = service(store, judge, id -> false, activated, activation(0));
+        try {
+            GroupAtMessage message = new GroupAtMessage("m-att", "g1", "member-m-att", "群友", "", "",
+                    List.of(GroupAtMessage.Part.text("看看"),
+                            GroupAtMessage.Part.attachment(new GroupAtMessage.Attachment("image/png",
+                                    "photo.png", "https://multimedia.nt.qq.com.cn/photo.png",
+                                    1, 10, 10))));
+            service.accept(message);
+            service.flush();
+
+            assertEquals(List.of("m-att"), activated.stream().map(GroupAtMessage::id).toList());
+            String user = requests.get(0).get(1).get("content").getAsString();
+            assertTrue(user.contains("[附件：图片 photo.png]"));
+            assertTrue(store.recent("g1", 10).get(0).content().contains("[附件：图片 photo.png]"));
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
     void parsesLenientJudgeOutput() {
         assertEquals(Set.of("a", "b"), GroupActivationService.parseIds("{\"ids\":[\"a\",\"b\"]}"));
         assertEquals(Set.of("a"), GroupActivationService.parseIds("```json\n{\"ids\":[\"a\"]}\n```"));
