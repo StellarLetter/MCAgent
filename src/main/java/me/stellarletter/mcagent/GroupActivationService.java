@@ -113,7 +113,7 @@ public final class GroupActivationService {
             return;
         }
         stored.incrementAndGet();
-        if (!activationEnabled || message.content().isBlank()) {
+        if (!activationEnabled || message.displayText().isBlank()) {
             return;
         }
         List<GroupAtMessage> batch = pending.computeIfAbsent(message.groupOpenId(), key -> new ArrayList<>());
@@ -161,7 +161,7 @@ public final class GroupActivationService {
         List<GroupAtMessage> candidates = new ArrayList<>();
         for (GroupAtMessage message : batch) {
             if (message.groupOpenId().equals(groupOpenId)
-                    && !message.content().isBlank()
+                    && !message.displayText().isBlank()
                     && !handledAsAt.test(message.id())) {
                 candidates.add(message);
             }
@@ -243,7 +243,7 @@ public final class GroupActivationService {
         for (GroupAtMessage message : candidates) {
             if (included.add(message.id())) {
                 rows.add(judgeRow(message.id(), message.nickname(),
-                        TextSanitizer.truncateCodePoints(message.content(), MAX_CONTENT_CODE_POINTS), true));
+                        TextSanitizer.truncateCodePoints(message.displayText(), MAX_CONTENT_CODE_POINTS), true));
             }
         }
 

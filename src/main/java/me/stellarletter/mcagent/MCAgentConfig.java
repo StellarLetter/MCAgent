@@ -116,6 +116,26 @@ public final class MCAgentConfig {
         public Knowledge knowledge = new Knowledge();
         public Memory memory = new Memory();
         public Workspace workspace = new Workspace();
+        public Attachments attachments = new Attachments();
+    }
+
+    /**
+     * QQ message attachments: images, first frame of videos, and small UTF-8
+     * text files. Downloads are bounded by type and restricted to QQ attachment
+     * hosts; images/frames are sent to the model as image content parts when
+     * {@code imageInput} is true. Attachments are untrusted data.
+     */
+    public static final class Attachments {
+        public boolean enabled = true;
+        public boolean imageInput = true;
+        public int maxPerMessage = 4;
+        public int maxImageBytes = 10485760;
+        public int maxVideoBytes = 20971520;
+        public int maxFileBytes = 262144;
+        public int maxFileTextChars = 6000;
+        public int downloadTimeoutSeconds = 10;
+        /** Host suffixes of attachment URLs that may be downloaded (QQ official CDN). */
+        public List<String> allowedHosts = new ArrayList<>(List.of("multimedia.nt.qq.com.cn"));
     }
 
     /**
@@ -332,6 +352,10 @@ public final class MCAgentConfig {
             agent.workspace = new Workspace();
         }
         applyWorkspaceDefaults(agent.workspace);
+        if (agent.attachments == null) {
+            agent.attachments = new Attachments();
+        }
+        applyAttachmentDefaults(agent.attachments);
         agent.maxSteps = clamp(agent.maxSteps, 1, 64);
         agent.maxToolCalls = clamp(agent.maxToolCalls, 1, 512);
         agent.requestTimeoutSeconds = clamp(agent.requestTimeoutSeconds, 5, 120);
@@ -448,6 +472,37 @@ public final class MCAgentConfig {
         workspace.maxFiles = clamp(workspace.maxFiles, 1, 5000);
         workspace.maxTotalBytes = Math.max(workspace.maxWriteBytes,
                 clamp(workspace.maxTotalBytes, 1024, 67108864));
+    }
+
+    private static void applyAttachmentDefaults(Attachments attachments) {
+        if (attachments == null) {
+            return;
+        }
+        attachments.maxPerMessage = clamp(attachments.maxPerMessage, 1, 10);
+        attachments.maxImageBytes = clamp(attachments.maxImageBytes, 65536, 50 * 1024 * 1024);
+        attachments.maxVideoBytes = clamp(attachments.maxVideoBytes, 262144, 100 * 1024 * 1024);
+        attachments.maxFileBytes = clamp(attachments.maxFileBytes, 1024, 2 * 1024 * 1024);
+        attachments.maxFileTextChars = clamp(attachments.maxFileTextChars, 200, 20000);
+        attachments.downloadTimeoutSeconds = clamp(attachments.downloadTimeoutSeconds, 2, 60);
+        List<String> hosts = new ArrayList<>();
+        if (attachments.allowedHosts != null) {
+            for (String host : attachments.allowedHosts) {
+                if (host == null) {
+                    continue;
+                }
+                String cleaned = host.trim().toLowerCase(java.util.Locale.ROOT);
+                if (cleaned.isEmpty() || cleaned.length() > 253 || !cleaned.matches("[a-z0-9.-]+")) {
+                    continue;
+                }
+                if (!hosts.contains(cleaned)) {
+                    hosts.add(cleaned);
+                }
+            }
+        }
+        if (hosts.isEmpty()) {
+            hosts.add("multimedia.nt.qq.com.cn");
+        }
+        attachments.allowedHosts = hosts;
     }
 
     private static final List<String> REASONING_EFFORTS = List.of(

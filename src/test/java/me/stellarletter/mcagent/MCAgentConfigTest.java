@@ -144,6 +144,46 @@ class MCAgentConfigTest {
     }
 
     @Test
+    void attachmentDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
+        MCAgentConfig defaults = MCAgentConfig.load(dir);
+        assertTrue(defaults.agent.attachments.enabled);
+        assertTrue(defaults.agent.attachments.imageInput);
+        assertEquals(4, defaults.agent.attachments.maxPerMessage);
+        assertEquals(10485760, defaults.agent.attachments.maxImageBytes);
+        assertEquals(20971520, defaults.agent.attachments.maxVideoBytes);
+        assertEquals(262144, defaults.agent.attachments.maxFileBytes);
+        assertEquals(6000, defaults.agent.attachments.maxFileTextChars);
+        assertEquals(10, defaults.agent.attachments.downloadTimeoutSeconds);
+        assertEquals(java.util.List.of("multimedia.nt.qq.com.cn"),
+                defaults.agent.attachments.allowedHosts);
+
+        Files.writeString(dir.resolve(MCAgentConfig.FILE_NAME), """
+                {
+                  "agent": {
+                    "attachments": {
+                      "maxPerMessage": 0,
+                      "maxImageBytes": 1,
+                      "maxVideoBytes": 999999999,
+                      "maxFileBytes": 1,
+                      "maxFileTextChars": 999999,
+                      "downloadTimeoutSeconds": 999,
+                      "allowedHosts": [" Example.COM ", "bad host", ""]
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+        MCAgentConfig config = MCAgentConfig.load(dir);
+
+        assertEquals(1, config.agent.attachments.maxPerMessage);
+        assertEquals(65536, config.agent.attachments.maxImageBytes);
+        assertEquals(104857600, config.agent.attachments.maxVideoBytes);
+        assertEquals(1024, config.agent.attachments.maxFileBytes);
+        assertEquals(20000, config.agent.attachments.maxFileTextChars);
+        assertEquals(60, config.agent.attachments.downloadTimeoutSeconds);
+        assertEquals(java.util.List.of("example.com"), config.agent.attachments.allowedHosts);
+    }
+
+    @Test
     void groupMessageDefaultsAndOutOfRangeValuesAreClamped(@TempDir Path dir) throws Exception {
         MCAgentConfig defaults = MCAgentConfig.load(dir);
         assertFalse(defaults.groupMessages.enabled);

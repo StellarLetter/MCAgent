@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "me.stellarletter"
-version = "0.12.0"
+version = "0.13.0"
 base {
     archivesName = "MCAgent"
 }
@@ -33,6 +33,10 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
     implementation("net.fabricmc:fabric-loader:$loaderVersion")
     implementation("net.fabricmc.fabric-api:fabric-api:$fabricVersion")
+    implementation("org.jcodec:jcodec:0.2.5")
+    implementation("org.jcodec:jcodec-javase:0.2.5")
+    include("org.jcodec:jcodec:0.2.5")
+    include("org.jcodec:jcodec-javase:0.2.5")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")

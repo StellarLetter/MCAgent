@@ -118,6 +118,17 @@
       "maxWriteBytes": 16384,
       "maxFiles": 500,
       "maxTotalBytes": 2097152
+    },
+    "attachments": {
+      "enabled": true,
+      "imageInput": true,
+      "maxPerMessage": 4,
+      "maxImageBytes": 10485760,
+      "maxVideoBytes": 20971520,
+      "maxFileBytes": 262144,
+      "maxFileTextChars": 6000,
+      "downloadTimeoutSeconds": 10,
+      "allowedHosts": ["multimedia.nt.qq.com.cn"]
     }
   },
   "gameChat": {

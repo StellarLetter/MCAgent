@@ -1056,6 +1056,10 @@ public final class MCAgentServer {
             ToolExecutor toolExecutor = new ToolExecutor(
                     tools, server, server::execute, Duration.ofSeconds(config.agent.toolTimeoutSeconds));
             AgentModel model = new OpenAiAgentModel(config.llm);
+            AttachmentProcessor attachments = new AttachmentProcessor(config.agent.attachments);
+            LOGGER.info("MCAgent attachments: enabled={}, imageInput={}, maxPerMessage={}",
+                    config.agent.attachments.enabled, config.agent.attachments.imageInput,
+                    config.agent.attachments.maxPerMessage);
             this.maintenance = this.memory != null && config.agent.memory.background.enabled
                     ? new MemoryMaintenance(model, this.memory, this.summaries, this.conversations, config.agent)
                     : null;
@@ -1068,7 +1072,8 @@ public final class MCAgentServer {
                             : this.authStore.roleFor(group, member),
                     (group, member) -> AgentRequest.GAME_GROUP_ID.equals(group)
                             ? MCAgentServer.gameBindings(this.bindStore, member)
-                            : this.bindStore.bindingsFor(group, member));
+                            : this.bindStore.bindingsFor(group, member),
+                    attachments);
             this.groupActivation = this.groupMessages != null
                     ? new GroupActivationService(config.llm, config.groupMessages.activation,
                             this.groupMessages, model, MCAgentServer.this::wasHandledAsAt,

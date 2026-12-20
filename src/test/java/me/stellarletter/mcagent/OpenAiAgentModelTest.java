@@ -168,6 +168,39 @@ class OpenAiAgentModelTest {
                 () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
     }
 
+    @Test
+    void multimodalContentPartsAreForwardedUnchanged() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        server = startServer(requestBody, new AtomicReference<>(),
+                "{\"role\":\"assistant\",\"content\":\"看到了\"}", "stop");
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        JsonArray parts = new JsonArray();
+        JsonObject text = new JsonObject();
+        text.addProperty("type", "text");
+        text.addProperty("text", "看看 [附件1]");
+        JsonObject image = new JsonObject();
+        image.addProperty("type", "image_url");
+        JsonObject imageUrl = new JsonObject();
+        imageUrl.addProperty("url", "data:image/jpeg;base64,AAAA");
+        image.add("image_url", imageUrl);
+        parts.add(text);
+        parts.add(image);
+        JsonObject user = new JsonObject();
+        user.addProperty("role", "user");
+        user.add("content", parts);
+
+        ModelTurn turn = model.complete(List.of(user), List.of(), Duration.ofSeconds(5));
+
+        assertEquals("看到了", turn.content());
+        JsonObject sent = JsonParser.parseString(requestBody.get()).getAsJsonObject();
+        JsonArray sentParts = sent.getAsJsonArray("messages").get(0).getAsJsonObject()
+                .getAsJsonArray("content");
+        assertEquals("text", sentParts.get(0).getAsJsonObject().get("type").getAsString());
+        assertEquals("data:image/jpeg;base64,AAAA", sentParts.get(1).getAsJsonObject()
+                .getAsJsonObject("image_url").get("url").getAsString());
+    }
+
     private HttpServer startServer(AtomicReference<String> requestBody,
                                    AtomicReference<String> authorization,
                                    String assistantMessage, String finishReason) throws Exception {

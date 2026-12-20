@@ -10,12 +10,14 @@ import java.util.List;
  * {@code proactive} marks a round started by a full-group message that an LLM
  * judged as mentioning the bot; such a round may send at most what the model
  * explicitly sends through {@code send_group_message}, and never sends a final
- * text reply. It also never carries sudo authorization.
+ * text reply. It also never carries sudo authorization. {@code images} are
+ * prepared attachment images (already downloaded/resized on the worker thread)
+ * for this turn only; they are never persisted in conversation history.
  */
 public record AgentRequest(String messageId, String groupOpenId, String memberOpenId,
                            String nickname, String content, QQAuthRole authRole, boolean sudo,
                            RequestKnowledge knowledge, List<QQBindStore.Binding> bindings,
-                           boolean proactive) {
+                           boolean proactive, List<AttachmentProcessor.ImageInput> images) {
     /** Synthetic channel id used for in-game chat rounds (never a real QQ group_openid). */
     public static final String GAME_GROUP_ID = "mcagent:game-chat";
 
@@ -26,12 +28,22 @@ public record AgentRequest(String messageId, String groupOpenId, String memberOp
     public AgentRequest {
         knowledge = knowledge == null ? new RequestKnowledge() : knowledge;
         bindings = bindings == null ? List.of() : List.copyOf(bindings);
+        images = images == null ? List.of() : List.copyOf(images);
+    }
+
+    public AgentRequest(String messageId, String groupOpenId, String memberOpenId,
+                        String nickname, String content, QQAuthRole authRole, boolean sudo,
+                        RequestKnowledge knowledge, List<QQBindStore.Binding> bindings,
+                        boolean proactive) {
+        this(messageId, groupOpenId, memberOpenId, nickname, content, authRole, sudo, knowledge,
+                bindings, proactive, List.of());
     }
 
     public AgentRequest(String messageId, String groupOpenId, String memberOpenId,
                         String nickname, String content, QQAuthRole authRole, boolean sudo,
                         RequestKnowledge knowledge, List<QQBindStore.Binding> bindings) {
-        this(messageId, groupOpenId, memberOpenId, nickname, content, authRole, sudo, knowledge, bindings, false);
+        this(messageId, groupOpenId, memberOpenId, nickname, content, authRole, sudo, knowledge,
+                bindings, false);
     }
 
     public AgentRequest(String messageId, String groupOpenId, String memberOpenId,
@@ -61,15 +73,27 @@ public record AgentRequest(String messageId, String groupOpenId, String memberOp
     }
 
     public static AgentRequest from(GroupAtMessage message, String cleanedContent) {
+        return from(message, cleanedContent, List.of());
+    }
+
+    public static AgentRequest from(GroupAtMessage message, String cleanedContent,
+                                    List<AttachmentProcessor.ImageInput> images) {
         return new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
-                message.nickname(), cleanedContent);
+                message.nickname(), cleanedContent, null, false, new RequestKnowledge(),
+                List.of(), false, images);
     }
 
     /** A proactive activation round for one full-group message; never sudo. */
     public static AgentRequest proactive(GroupAtMessage message, String cleanedContent,
                                          QQAuthRole authRole, List<QQBindStore.Binding> bindings) {
+        return proactive(message, cleanedContent, authRole, bindings, List.of());
+    }
+
+    public static AgentRequest proactive(GroupAtMessage message, String cleanedContent,
+                                         QQAuthRole authRole, List<QQBindStore.Binding> bindings,
+                                         List<AttachmentProcessor.ImageInput> images) {
         return new AgentRequest(message.id(), message.groupOpenId(), message.memberOpenId(),
                 message.nickname(), cleanedContent, authRole, false, new RequestKnowledge(),
-                bindings, true);
+                bindings, true, images);
     }
 }

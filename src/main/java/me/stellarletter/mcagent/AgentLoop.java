@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 /** Multi-step, native-tool-calling agent loop. Called only from the agent worker thread. */
@@ -129,7 +130,8 @@ public final class AgentLoop {
                 messages.add(message(history.role(), history.content()));
             }
         }
-        messages.add(message("user", MCAgentPrompts.renderUserMessage(prompts, nickname, request.content())));
+        messages.add(userMessage(MCAgentPrompts.renderUserMessage(prompts, nickname, request.content()),
+                request.images()));
 
         DetailedLog.event("prompt", "message=" + request.messageId() + " system=" + DetailedLog.clip(systemPrompt, 8000));
         List<ToolSpec> toolSpecs = tools.specs(request);
@@ -222,6 +224,39 @@ public final class AgentLoop {
         message.addProperty("role", role);
         message.addProperty("content", content == null ? "" : content);
         return message;
+    }
+
+    /**
+     * Text-only turns keep the plain string content. Turns with images use
+     * OpenAI-compatible content parts: the text (which carries [附件N] markers),
+     * then each image preceded by a short label. Image bytes are sent only for
+     * this turn and never stored in conversation history.
+     */
+    private static JsonObject userMessage(String text, List<AttachmentProcessor.ImageInput> images) {
+        if (images == null || images.isEmpty()) {
+            return message("user", text);
+        }
+        JsonObject user = new JsonObject();
+        user.addProperty("role", "user");
+        JsonArray content = new JsonArray();
+        JsonObject textPart = new JsonObject();
+        textPart.addProperty("type", "text");
+        textPart.addProperty("text", text == null ? "" : text);
+        content.add(textPart);
+        for (AttachmentProcessor.ImageInput image : images) {
+            JsonObject caption = new JsonObject();
+            caption.addProperty("type", "text");
+            caption.addProperty("text", image.label() + "：");
+            content.add(caption);
+            JsonObject imagePart = new JsonObject();
+            imagePart.addProperty("type", "image_url");
+            JsonObject imageUrl = new JsonObject();
+            imageUrl.addProperty("url", image.dataUrl());
+            imagePart.add("image_url", imageUrl);
+            content.add(imagePart);
+        }
+        user.add("content", content);
+        return user;
     }
 
     private String sudoNote(AgentRequest request) {
