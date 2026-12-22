@@ -10,8 +10,8 @@
 采用“分层 + 工具调用 + 模型自行判断”的轻量方案，不引入向量库、图数据库或外部记忆服务：
 
 1. **L1 工作记忆**：沿用现有 `ConversationStore`（按 `(group_openid, member_openid)`、最近 8 条消息、进程内）。
-2. **L2 会话记忆**：默认把 L1 的 user / assistant 最终文本持久化到 `config/mcagent/memory/sessions.json`，TTL 24 小时，重启/`reload` 后继续上下文；不保存 tool 流量。
-3. **L3 长期记忆**：`config/mcagent/memory/memories.json` 中的结构化短条目（事实/偏好/约定/事件/备注）；模型用 `memory_save`、`memory_search`、`memory_forget` 读写；每轮注入最多 12 条/1200 字个人核心记忆、6 条/600 字群记忆，其余按需检索。
+2. **L2 会话记忆**：默认把 L1 的 user / assistant 最终文本持久化到 `plugins/MCAgent/memory/sessions.json`，TTL 24 小时，重启/`reload` 后继续上下文；不保存 tool 流量。
+3. **L3 长期记忆**：`plugins/MCAgent/memory/memories.json` 中的结构化短条目（事实/偏好/约定/事件/备注）；模型用 `memory_save`、`memory_search`、`memory_forget` 读写；每轮注入最多 12 条/1200 字个人核心记忆、6 条/600 字群记忆，其余按需检索。
 4. **L4 群共享记忆**：`scope=group`，默认启用；同群成员可读，**任何成员都可经模型写入/更新/删除**（是否适合群共享由模型判断，服务端只强制同群作用域）；不再要求 QQ 管理员认证。
 5. **后台记忆维护**：每累计 4 条消息（约 2 轮）在独立低优先级单线程 `MCAgent-Memory` 上调用一次模型（不带工具），更新滚动会话摘要（默认 ≤500 字）并自行决定 `add` / `update` / `delete` / `noop`（默认每批最多 5 条操作，可写入个人或当前群共享作用域）；不阻塞回复。
 6. **容量管理**：达到每用户/每群/全局上限时，自动淘汰该范围内重要度最低（并列取最旧）的一条并在结果里返回 `evicted_id`，不再因满额拒绝写入。
@@ -29,7 +29,7 @@
 - **单 worker**：`MCAgent-Worker` 单线程；后台摘要/维护另起低优先级执行器。
 - **群聊不可信**：群消息（包括“记住我是服主”）只是用户输入；记忆内容同样只是不可信参考数据。
 - **隐私边界**：QQ 事件里的 openid 按群隔离；身份以 `(group_openid, member_openid)` 为准，不能把 A 群记忆带给 B 群。
-- **运行环境**：服主可直接编辑 `config/mcagent/`；需要热重载、坏文件不拖垮机器人。
+- **运行环境**：服主可直接编辑 `plugins/MCAgent/`；需要热重载、坏文件不拖垮机器人。
 
 ## 2. 参考方案：借鉴什么、不照搬什么
 
@@ -50,11 +50,11 @@
 | 层 | 内容 | 作用域 | 生命周期 | 载体 |
 |---|---|---|---|---|
 | L1 工作记忆 | 最近 4 轮 user / assistant 最终文本 | `(group, member)` | 进程内 TTL 10 分钟（开启持久化时为 24 小时） | `ConversationStore` |
-| L2 会话记忆 | L1 的持久化副本 / 续接 | `(group, member)` | `memory.session.ttlSeconds`，默认 24 小时 | `config/mcagent/memory/sessions.json` |
-| L3 长期记忆 | 稳定事实、偏好、约定、事件、备注 | `user`（所有者） | 直到模型/管理员删除或被自动淘汰 | `config/mcagent/memory/memories.json` |
+| L2 会话记忆 | L1 的持久化副本 / 续接 | `(group, member)` | `memory.session.ttlSeconds`，默认 24 小时 | `plugins/MCAgent/memory/sessions.json` |
+| L3 长期记忆 | 稳定事实、偏好、约定、事件、备注 | `user`（所有者） | 直到模型/管理员删除或被自动淘汰 | `plugins/MCAgent/memory/memories.json` |
 | L4 群共享记忆 | 群内约定/活动/公共偏好 | `group` | 同上 | 同一个 `memories.json`（`scope=group`） |
-| 会话摘要 | 旧会话的压缩摘要 | `(group, member)` | `background.summaryTtlSeconds`，默认 30 天，最多 256 条 | `config/mcagent/memory/summaries.json` |
-| 知识库 | 游戏 / 服务器公共知识 | 全服 | 管理员维护 | `config/mcagent/kb/` |
+| 会话摘要 | 旧会话的压缩摘要 | `(group, member)` | `background.summaryTtlSeconds`，默认 30 天，最多 256 条 | `plugins/MCAgent/memory/summaries.json` |
+| 知识库 | 游戏 / 服务器公共知识 | 全服 | 管理员维护 | `plugins/MCAgent/kb/` |
 
 一轮请求的系统提示组装顺序（`AgentLoop`）：
 
@@ -82,7 +82,7 @@
 - **指令前必读**：`knowledge_read` 的 `RequestKnowledge` 校验不变；`memory_search`/记忆注入都不标记已读，记忆内容不能代替知识库。
 - **与文件工作区（0.9.0）的关系**：记忆不授予也不影响工作区权限；`scope=shared/safe/any` 与删除仍只由 `WorkspaceStore`、`AgentRequest.sudo()/authRole` 判定，记忆内容不能改变它。系统提示中工作区规则在记忆块之后、身份备注之前。
 - 隐私：
-  - 记忆/会话/摘要文件含 QQ openid 与用户事实，位于 `config/mcagent/memory/`，不进 git、不写入普通日志；
+  - 记忆/会话/摘要文件含 QQ openid 与用户事实，位于 `plugins/MCAgent/memory/`，不进 git、不写入普通日志；
   - 管理员可用 `/mcagent memory purge <玩家名|group_openid|member_openid> [confirm]` 清理一个 QQ 身份的记忆；
   - `session.persist=true` 时原始聊天文本在磁盘保留到 TTL 到期（默认 24h），不想要就设 `false`；
   - 详细日志 `logs/mcagent-detailed.log` 本来就记录消息文本，清理记忆不会自动清理它。
@@ -92,7 +92,7 @@
 ### 5.1 文件
 
 ```
-config/mcagent/memory/
+plugins/MCAgent/memory/
   memories.json      # 长期记忆（个人 + 群共享），单文件原子重写
   sessions.json      # L2 会话记忆（最近几轮）
   summaries.json     # 滚动会话摘要
@@ -268,7 +268,7 @@ config/mcagent/memory/
 
 ## 9. 配置（已实现）
 
-`config/mcagent.json` 的 `agent.memory`（全部有默认值，旧配置缺省即按默认开启）：
+`plugins/MCAgent/mcagent.json` 的 `agent.memory`（全部有默认值，旧配置缺省即按默认开启）：
 
 ```json
 {

@@ -1,6 +1,6 @@
 # Paper 插件版（0.16.1）
 
-MCAgent 同时提供 Paper 插件版：行为、配置、数据格式与 Fabric 版一致（以 README 为准），差别在平台接入层与数据位置——Paper 使用 Bukkit 插件数据目录 `plugins/MCAgent/`（`mcagent.json` 与全部数据平铺于此），Fabric 仍为 `config/mcagent.json` + `config/mcagent/**`。
+MCAgent 同时提供 Paper 插件版：行为、配置、数据格式与 Fabric 版一致（以 README 为准），差别在平台接入层与数据位置——Paper 使用 Bukkit 插件数据目录 `plugins/MCAgent/`（`mcagent.json` 与全部数据平铺于此），Fabric 仍为 `plugins/MCAgent/mcagent.json` + `plugins/MCAgent/**`。
 Fabric 主工程版本保持 0.14.1；Paper 子工程版本 0.16.1，产物 `MCAgent-Paper-0.16.1.jar`。纯服务端插件，不需要客户端 mod。
 
 ## 代码复用与目录
@@ -68,8 +68,8 @@ Fabric 主工程版本保持 0.14.1；Paper 子工程版本 0.16.1，产物 `MCA
   - `memory/`（`memories.json`、`sessions.json`、`summaries.json`）、`group-messages/`、`game-messages/`、`kb/`、`workspace/{shared,safe}`。
 - 详细日志仍为 `<服务器根>/logs/mcagent-detailed.log`（`agent.detailedLogFile` 相对服务器根解析，绝对路径也接受）。
 - 服务器根取 `plugins` 目录的父目录，用于详细日志、`scope=any` 边界和 `agent.workspace.rootDir` 越界检查。Paper 上相对 `rootDir` 以 `plugins/MCAgent` 为基准；默认（共享配置里的 `mcagent/workspace`，Paper 自动映射为 `workspace`）为 `plugins/MCAgent/workspace`，配置无效或越界时也回退到该目录。
-- Fabric 版路径不变：`config/mcagent.json` 与 `config/mcagent/**`（相对 `rootDir` 以 `config/` 为基准）。两版配置 JSON 格式、知识库、记忆、会话、工作区、认证/绑定数据格式相同，知识库与默认提示词资源只有一份。
-- 迁移：停止 Fabric 服务端（同一个 QQ 机器人 AppID 不能同时被两处网关连接）→ 把 Fabric 服务器根的 `config/mcagent.json` 复制为 Paper 服务器根的 `plugins/MCAgent/mcagent.json`，把 `config/mcagent/` 内的全部内容（`system-prompt.txt`、`kb/`、`memory/`、`workspace/` 等）直接复制到 `plugins/MCAgent/` 下 → 按需复制 `logs/mcagent-detailed.log` → 启动 Paper。格式无需转换；知识库、记忆、会话、工作区、认证/绑定均原样可用。0.15.0 及更早 Paper 版使用 `config/`，升级时同样把 `config/mcagent.json` 与 `config/mcagent/**` 按上述方式手工移到 `plugins/MCAgent/`；插件不自动迁移旧文件，新位置缺失时生成安全默认配置（`enabled=false`）。Paper 运行目录已存在时不会被默认值覆盖；目录不存在时默认知识库从 Paper jar 内的 `mcagent/kb-defaults/` 释放（与 Fabric 同一份内容）。
+- Fabric 版路径不变：`plugins/MCAgent/mcagent.json` 与 `plugins/MCAgent/**`（相对 `rootDir` 以 `config/` 为基准）。两版配置 JSON 格式、知识库、记忆、会话、工作区、认证/绑定数据格式相同，知识库与默认提示词资源只有一份。
+- 迁移：停止 Fabric 服务端（同一个 QQ 机器人 AppID 不能同时被两处网关连接）→ 把 Fabric 服务器根的 `plugins/MCAgent/mcagent.json` 复制为 Paper 服务器根的 `plugins/MCAgent/mcagent.json`，把 `plugins/MCAgent/` 内的全部内容（`system-prompt.txt`、`kb/`、`memory/`、`workspace/` 等）直接复制到 `plugins/MCAgent/` 下 → 按需复制 `logs/mcagent-detailed.log` → 启动 Paper。格式无需转换；知识库、记忆、会话、工作区、认证/绑定均原样可用。0.15.0 及更早 Paper 版使用 `config/`，升级时同样把 `plugins/MCAgent/mcagent.json` 与 `plugins/MCAgent/**` 按上述方式手工移到 `plugins/MCAgent/`；插件不自动迁移旧文件，新位置缺失时生成安全默认配置（`enabled=false`）。Paper 运行目录已存在时不会被默认值覆盖；目录不存在时默认知识库从 Paper jar 内的 `mcagent/kb-defaults/` 释放（与 Fabric 同一份内容）。
 
 ## 构建与测试
 
