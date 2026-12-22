@@ -90,7 +90,7 @@ public final class OpenAiAgentModel implements AgentModel {
                 + " bodyLength=" + response.body().length());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             DetailedLog.event("llm-error", "status=" + response.statusCode() + " body=" + DetailedLog.clip(response.body(), 2000));
-            throw new IOException("LLM HTTP " + response.statusCode() + ": " + abbreviate(response.body()));
+            throw requestFailed(response.statusCode(), response.body());
         }
 
         JsonElement parsed;
@@ -145,6 +145,29 @@ public final class OpenAiAgentModel implements AgentModel {
             throw new IOException("LLM returned an empty message");
         }
         return new ModelTurn(message, toolCalls, content);
+    }
+
+    private IOException requestFailed(int status, String body) {
+        String upstream = abbreviate(body);
+        if (status == 401) {
+            String hint = config.apiKey == null || config.apiKey.isBlank()
+                    ? "未配置 API key（llm.apiKey 为空），请在 MCAgent 配置文件中填写 llm.apiKey，或设置环境变量"
+                            + " MCAGENT_LLM_API_KEY / DEEPSEEK_API_KEY"
+                    : "API key 无效、已过期或与服务不匹配，请检查 llm.apiKey、环境变量"
+                            + " MCAGENT_LLM_API_KEY / DEEPSEEK_API_KEY";
+            return new LlmAuthException("LLM 鉴权失败（HTTP 401）：" + hint
+                    + "（当前 baseUrl=" + config.baseUrl + "）。上游响应：" + upstream);
+        }
+        if (status == 402) {
+            return new LlmAuthException("LLM 账户余额不足（HTTP 402）：请为当前 API key 对应的账户充值（当前 baseUrl="
+                    + config.baseUrl + "）。上游响应：" + upstream);
+        }
+        if (status == 403) {
+            return new LlmAuthException("LLM 访问被拒绝（HTTP 403）：当前 API key 无权访问该接口或模型"
+                    + "（可能受账户或 IP 限制），请检查 llm.apiKey / 环境变量与 baseUrl=" + config.baseUrl
+                    + "。上游响应：" + upstream);
+        }
+        return new IOException("LLM HTTP " + status + ": " + upstream);
     }
 
     private static JsonArray toolDefinitions(List<ToolSpec> tools) {

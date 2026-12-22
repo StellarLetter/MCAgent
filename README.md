@@ -1,8 +1,8 @@
 # MCAgent
 
-Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助手；同一套 Agent/QQ/工具代码也以 **Paper 插件**（`paper/` 子工程，0.16.0）形式提供，见下文「Paper 插件版（0.16.0）」。下文行为说明以 Fabric 版为准，Paper 版除平台接入层外完全一致（差异集中在该节）。
+Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助手；同一套 Agent/QQ/工具代码也以 **Paper 插件**（`paper/` 子工程，0.16.1）形式提供，见下文「Paper 插件版（0.16.1）」。下文行为说明以 Fabric 版为准，Paper 版除平台接入层外完全一致（差异集中在该节）。
 
-> Paper 插件版（0.16.0，`paper/` 子工程）：[docs/paper.md](docs/paper.md)
+> Paper 插件版（0.16.1，`paper/` 子工程）：[docs/paper.md](docs/paper.md)
 > Agent 框架方案与取舍：[docs/agent-framework.md](docs/agent-framework.md)
 > 记忆功能：[docs/memory.md](docs/memory.md)
 > 文件工作区（0.9.0 已实现）：[docs/workspace.md](docs/workspace.md)
@@ -10,8 +10,9 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 > 游戏内聊天接入（0.12.0 已实现）：[docs/game-chat.md](docs/game-chat.md)
 > 协作约定（fork-编辑-合并工作流）：[AGENTS.md](AGENTS.md)
 
-## 当前版本（0.14.0）
+## 当前版本（0.14.1）
 
+- **LLM API key 提示（0.14.1）**：`llm.apiKey` 为空时启动/重载在控制台输出 WARN（不阻止连接无鉴权的本地模型）；模型服务返回 401 时区分“未配置 key”与“key 无效/过期”，402 提示余额不足，403 提示无权限，并给出 `llm.apiKey` 与环境变量检查项；群内只回复“助手配置有误，请联系服务器管理员。”；上游响应仍记录在 `logs/mcagent-detailed.log`。
 - 独立 QQ 官方机器人 + 游戏内公共聊天入口，WebSocket 接收群 @ 消息（`GROUP_AT_MESSAGE_CREATE`，或 QQ 新协议下 `GROUP_MESSAGE_CREATE` 且 `mentions[].is_you=true`）；开启 `groupMessages` 后同时接收 `GROUP_MESSAGE_CREATE`（群全量消息）；游戏内 `ServerMessageEvents.CHAT_MESSAGE` 接收公共聊天；
 - **群 @ 事件兼容（0.14.0）**：QQ 开放平台把群 @ 消息改为 `GROUP_MESSAGE_CREATE` 推送、@ 机器人由 `mentions[].is_you=true` 标记，不再下发 `GROUP_AT_MESSAGE_CREATE` 后，网关会把 `is_you=true` 的消息按普通 @ 轮直接交给 Agent（即使 `groupMessages.enabled=false`），并去掉正文中机器人自己的 `<@...>` 标签；非 @ 全量消息仍只保存/判断。`GROUP_AT_MESSAGE_CREATE` 保持兼容，两条事件同时到达时按 `msg_id` 去重；详细日志新增 `gateway` 行记录 `READY` 与每条下发事件的类型（`dispatch t=... id=... mentionsBot=...`），无法识别的事件记 `unhandled t=...`，便于区分“平台没推”与“本地丢弃”。
 - **调试命令 `/prompt`（0.13.1，仅 QQ 侧）**：QQ 群 @ 消息（或认证用户 `/sudo /prompt ...`）以 `/prompt <文件名> <消息正文>` 开头时，本轮系统提示词整段替换为 `config/mcagent/` 下该文件的内容（如 `/prompt debug.txt 你好`）；消息正文作为本轮 user 消息原文（不走 `user-message.txt` 模板）；该轮不追加身份备注、知识库目录、记忆、工作区规则与主动激活规则，不读写会话历史、也不触发记忆维护；工具、身份与权限仍由服务端照常判定。文件名只能是 `config/mcagent/` 下的单个文件名（不允许路径分隔符、空白文件或空正文；读不到时直接回复错误、不调用模型）；游戏内轮次不解析该命令；提示词文件每次发送时读取，改完无需 reload；无需额外配置或开关；
@@ -42,9 +43,9 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 - `/mcagent reload`：异步重新读取配置与提示词、重建模型/工具并重连 QQ 网关，不阻塞服务器主线程；长期记忆保留，开启 `memory.session.persist` 时会话记忆也从磁盘恢复；
 - 工具执行默认通过 `server.execute(...)` 回到 Minecraft 主线程；`memory_*` 工具不碰游戏状态，声明 `runsOnServerThread()=false` 在 agent worker 上直接执行；模型/QQ 网络不占主线程。
 
-## Paper 插件版（0.16.0）
+## Paper 插件版（0.16.1）
 
-`paper/` 独立 Gradle 子工程把同一份 Agent 逻辑打包为 Paper 插件：版本 **0.16.0**，产物 `MCAgent-Paper-0.16.0.jar`，入口 `me.stellarletter.mcagent.MCAgentPlugin`，`plugin.yml` 声明 `api-version: '26.4'`。Fabric 主工程仍是 0.14.0；除 8 个平台耦合文件在 `paper/src/main/java` 有同包同名的 Paper 实现外，其余源码、默认知识库、默认提示词与配置格式完全复用，详见 [docs/paper.md](docs/paper.md)。
+`paper/` 独立 Gradle 子工程把同一份 Agent 逻辑打包为 Paper 插件：版本 **0.16.1**，产物 `MCAgent-Paper-0.16.1.jar`，入口 `me.stellarletter.mcagent.MCAgentPlugin`，`plugin.yml` 声明 `api-version: '26.4'`。Fabric 主工程仍是 0.14.1；除 8 个平台耦合文件在 `paper/src/main/java` 有同包同名的 Paper 实现外，其余源码、默认知识库、默认提示词与配置格式完全复用，详见 [docs/paper.md](docs/paper.md)。
 
 构建（复用仓库根 `gradlew.bat`，不需要单独的 wrapper）：
 
@@ -52,15 +53,15 @@ Minecraft **26.4 / Fabric 服务端**上的轻量 QQ 群与游戏内聊天 @ 助
 $env:JAVA_HOME = 'D:\Java\jdk-25.0.4.1+1'
 $env:GRADLE_USER_HOME = 'D:\Gradle\home'
 cd D:\COSMOS\SMP\mods\MCAgent
-.\gradlew.bat -p paper build      # paper/build/libs/MCAgent-Paper-0.16.0.jar
+.\gradlew.bat -p paper build      # paper/build/libs/MCAgent-Paper-0.16.1.jar
 ```
 
 - 依赖：`io.papermc.paper:paper-api:26.4.1.build.81-alpha`（compileOnly，仓库 `https://repo.papermc.io/repository/maven-public/`），运行时由 Paper 提供 API/Adventure/Gson/slf4j/Guava；JCodec 0.2.5 不重定位、整包打进插件 jar。Paper 服务端为 26.4/26.4.1 alpha，需要 Java 25。
-- 安装：把 `MCAgent-Paper-0.16.0.jar` 放进 Paper 服务端 `plugins/`；不需要客户端 mod、Fabric Loader 或 Fabric API。纯服务端，不涉及插件消息/客户端模组。
+- 安装：把 `MCAgent-Paper-0.16.1.jar` 放进 Paper 服务端 `plugins/`；不需要客户端 mod、Fabric Loader 或 Fabric API。纯服务端，不涉及插件消息/客户端模组。
 - 平台层：`MCAgentPlugin`（`onEnable` 注册 `/mcagent`、`/sudo` 与 `AsyncChatEvent` 监听并启动运行时，`onDisable` 优雅停止）；`MCAgentCommands` 用 `plugin.yml` + `CommandExecutor`/`TabCompleter`（管理子命令需 `mcagent.admin`，默认 OP；`auth` 仅控制台/RCON、`bind` 仅真实玩家、`/sudo` 仅真实玩家且仍按绑定/认证判定）；`GameChatListener` 监听 `AsyncChatEvent` 的 `originalMessage()` 后只入队（行为同 0.12.0+：@ 直达、非 @ 全量、回复在主线程广播为 `[<botNames 第一个名字>] ...`、不转发 QQ）；线程名与职责（`MCAgent-Worker`/`GameChat`/`GameMessages`/`Memory` 等）不变；需要服务器状态的工具经 Paper `GlobalRegionScheduler` 回主线程；`execute_game_command` 以控制台等价身份经 `Server.dispatchCommand` 执行并捕获输出（Paper 内部 `FeedbackForwardingSender`，不可用时退化为控制台执行且无输出），知识库指令根门禁不变；`list_players`/`get_server_status` 分别读 `Bukkit.getOnlinePlayers()` 与 Paper `getTPS()[0]`/`getAverageTickTime()`；`agent.workspace` 的服务器目录限制与知识库、记忆、工作区、附件逻辑原样共享；`/mcagent`、`/sudo` 根与知识库中 `mc-commands` 条目保持一致（未改知识库内容）。
 - 数据与迁移：Paper 使用 Bukkit 插件数据目录 `plugins/MCAgent/`：配置 `mcagent.json` 与全部运行数据（`system-prompt.txt`、`user-message.txt`、`auth.json`、`bindings.json`、`proactive-state.json`、`kb/`、`memory/`、`group-messages/`、`game-messages/`、`workspace/{shared,safe}`）平铺在该目录；详细日志仍在 `logs/mcagent-detailed.log`（相对服务器根）。Fabric 版仍用 `config/mcagent.json` + `config/mcagent/**`，两版格式相同。迁移时停掉 Fabric 服务端（同一个机器人 AppID 不能同时连接两个网关），把 Fabric 的 `config/mcagent.json` 复制为 Paper 的 `plugins/MCAgent/mcagent.json`，把 `config/mcagent/` 里的内容直接复制到 `plugins/MCAgent/`，`logs/mcagent-detailed.log` 可选复制；0.15.0 及更早 Paper 版的旧 `config/mcagent.json` + `config/mcagent/**` 需手工同样移动（不自动迁移），新位置缺失时生成安全默认配置（`enabled=false`）。Paper 的服务器根按 `plugins` 目录的父目录确定；相对 `agent.workspace.rootDir` 以 `plugins/MCAgent` 为基准，默认 `workspace`（即 `plugins/MCAgent/workspace`，共享默认值 `mcagent/workspace` 在 Paper 自动映射）。
 - 与 Fabric 版的差异/限制：Paper 命令接口改为 `plugin.yml`；管理权限由 `mcagent.admin`（默认 OP）决定，不区分 OP 等级 2；`execute_game_command` 的 `success` 只表示命令被成功分发执行、`result` 为 1/0（不反映命令自身的返回结果，Fabric 版为命令回调结果），输出捕获依赖 Paper 内部类（升级可能退化；控制台等价发送者不是 `ConsoleCommandSender` 实例，个别仅控制台插件命令可能拒绝）；`get_server_status` 的 `tps` 是 Paper 1 分钟平均值、`uptimeSeconds` 从插件启用起算；Paper API 26.4 为 alpha（锁定 26.4.1.build.81-alpha）；`/sudo` 可能与其他插件的同名根命令冲突；Paper 版本不提供自动部署任务。
-- 测试：`.\gradlew.bat -p paper build` 运行 205 个测试（191 个复用共享测试 + 14 个 Paper 平台层测试）并校验插件 jar 内容（入口/平台类/JCodec/kb-defaults，且不含 Fabric 入口与 `fabric.mod.json`）；Fabric 主工程 `.\gradlew.bat test build` 保持 0.14.0 并通过 204 个测试。真实 Paper 测试服的加载与联调在独立测试服进行。
+- 测试：`.\gradlew.bat -p paper build` 运行 211 个测试（197 个复用共享测试 + 14 个 Paper 平台层测试）并校验插件 jar 内容（入口/平台类/JCodec/kb-defaults，且不含 Fabric 入口与 `fabric.mod.json`）；Fabric 主工程 `.\gradlew.bat test build` 保持 0.14.1 并通过 210 个测试。真实 Paper 测试服的加载与联调在独立测试服进行。
 
 ## 非目标
 
@@ -224,7 +225,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 说明：
 
 - `allowedGroupOpenIds`：目标 QQ 群的 **group_openid**（不是 QQ 群号，不同 bot 的 openid 不同）。留空表示发现模式：接受所有群，并在日志里打印 `group_openid=...`；验证后建议填进列表。
-- `appId/appSecret`、`llm.apiKey` 可分别用环境变量 `MCAGENT_APP_ID`、`MCAGENT_APP_SECRET`、`MCAGENT_LLM_API_KEY`（或 `DEEPSEEK_API_KEY`）提供；环境变量只在对应字段为空时生效。
+- `appId/appSecret`、`llm.apiKey` 可分别用环境变量 `MCAGENT_APP_ID`、`MCAGENT_APP_SECRET`、`MCAGENT_LLM_API_KEY`（或 `DEEPSEEK_API_KEY`）提供；环境变量只在对应字段为空时生效。未配置 key 时启动/重载会打印警告；模型接口返回 401/402/403 时，控制台会明确提示 key 缺失或无效、账户余额不足或无权限，群内回复“助手配置有误，请联系服务器管理员。”，上游响应留在详细日志中。
 - `tokenBase`：DSH 内置 SDK 和本机实测使用 `https://bots.qq.com`；官方文档当前示例写 `https://api.bot.qq.com`，保留可配置。
 - `apiBase`：生产环境默认 `https://api.sgroup.qq.com`；网关 URL 从 `/gateway` 返回值读取，不写死。
 - `llm.baseUrl`：OpenAI 兼容 API 的 base（例如 `https://api.deepseek.com`、`http://127.0.0.1:11434/v1`）；自动追加以 `/chat/completions` 结尾的 endpoint，也接受完整 endpoint。
@@ -445,7 +446,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 .\gradlew.bat build
 ```
 
-产物：`build/libs/MCAgent-0.14.0.jar`。Paper 插件版：`.\gradlew.bat -p paper build` → `paper/build/libs/MCAgent-Paper-0.16.0.jar`（详见「Paper 插件版（0.16.0）」，其数据在 `plugins/MCAgent/`）。
+产物：`build/libs/MCAgent-0.14.1.jar`。Paper 插件版：`.\gradlew.bat -p paper build` → `paper/build/libs/MCAgent-Paper-0.16.1.jar`（详见「Paper 插件版（0.16.1）」，其数据在 `plugins/MCAgent/`）。
 
 - `deployToTestServer` 把 jar 复制到共享的 `server/26.4-fabric-localtest/mods/`，**不会重启服务器**。本地测试服被其他会话使用时应先确认再重启。
 - 同一 mod id 不能同时存在两份 jar：替换版本前先停服并删除旧的 `MCAgent-*.jar`（运行中的服务端会锁住旧 jar；Windows 上无法在运行时替换）。
@@ -525,6 +526,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 验证状态（2026-12-22）
 
+- v0.16.1（Paper）/ v0.14.1（Fabric）（2026-12-22）：LLM API key 提示改进——`llm.apiKey` 为空时启动/重载输出 WARN；模型返回 401 时区分“未配置 key”与“key 无效/过期”，402/403 分别提示余额不足/无权限，并给出检查项；群内仅回复“助手配置有误，请联系服务器管理员。”，上游响应保留在详细日志。Fabric **210 个测试**、Paper **211 个测试**通过；未部署测试服。
 - v0.16.0（2026-12-22，Paper）：插件版数据目录规范化为 Bukkit 标准插件数据目录 `plugins/MCAgent/`——`mcagent.json`、`system-prompt.txt`、`user-message.txt`、`auth.json`、`bindings.json`、`proactive-state.json`、`kb/`、`memory/`、`group-messages/`、`game-messages/`、`workspace/{shared,safe}` 直接平铺在该目录，详细日志仍在 `logs/mcagent-detailed.log`；共享代码改为直接接收数据目录，Fabric 的 `config/mcagent.json` + `config/mcagent/**` 路径与行为不变；Paper 相对 `workspace.rootDir` 以 `plugins/MCAgent/` 为基准（默认 `workspace`，共享默认值 `mcagent/workspace` 在 Paper 映射为 `workspace`）；旧 `config/mcagent*` 不自动迁移。`gradlew.bat test` **204 个测试**、`.\gradlew.bat -p paper build` **205 个测试**通过；未部署测试服。
 - v0.14.0（2026-12-20）：修复 QQ 新协议下群 @ 消息被静默忽略——网关把 `GROUP_MESSAGE_CREATE` 中 `mentions[].is_you=true` 的消息按 @ 直接轮处理（`GroupAtMessage.mentionsBot`、去掉机器人 `<@...>` 标签、仍走全量消息路径但不参与激活判断），`GROUP_AT_MESSAGE_CREATE` 保持兼容；详细日志新增 `gateway` 行（`READY`、`dispatch t=...`、`unhandled t=...`）。`gradlew.bat test` **203 个测试通过**（新增 `mentions` 解析/去标签 4 个、网关事件路由 1 个）；`MCAgent-0.14.0.jar` 已同步到本地测试服 `mods/` 并上传云端 `mods/`（云端旧 `MCAgent-0.13.1.jar` 已删除；上传时云端服务器仍在运行 0.13.1，重启后加载新 jar）；云端真实 QQ 群验证待重启后进行。
 - v0.13.1（2026-12-20）：QQ 侧调试命令 `/prompt <文件名> <消息正文>`——`AgentCore` 解析命令并从 `config/mcagent/` 读取提示词文件，`AgentRequest.withPromptOverride` 让 `AgentLoop` 用文件内容整段替换系统提示词、跳过身份备注/知识库/记忆/工作区/主动激活规则、不读写会话历史与记忆维护；正文为 user 消息原文，工具与权限判定不变；游戏内轮次不解析；`gradlew.bat test` **199 个测试通过**；`MCAgent-0.13.1.jar` 已同步到本地测试服 `mods/`（旧 `MCAgent-0.13.0.jar` 已删除；部署时服务器未运行，未重启）；真实服务端加载与 QQ 群联调待验证。
