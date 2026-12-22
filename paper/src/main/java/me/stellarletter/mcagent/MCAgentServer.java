@@ -35,7 +35,8 @@ public final class MCAgentServer {
 
     private final MCAgentPlugin plugin;
     private final Path serverDir;
-    private final Path configDir;
+    /** The plugin data folder ({@code plugins/MCAgent}): config file and all MCAgent data. */
+    private final Path dataDir;
     private final long serverStartedAtMillis = System.currentTimeMillis();
     private final ExecutorService lifecycleExecutor;
     private final Set<String> discoveredGroups = ConcurrentHashMap.newKeySet();
@@ -52,8 +53,8 @@ public final class MCAgentServer {
 
     private MCAgentServer(MCAgentPlugin plugin) {
         this.plugin = plugin;
-        this.serverDir = serverDirectory(plugin);
-        this.configDir = serverDir.resolve("config");
+        this.dataDir = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
+        this.serverDir = serverDirectory(dataDir);
         this.lifecycleExecutor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "MCAgent-Lifecycle");
             thread.setDaemon(true);
@@ -71,9 +72,8 @@ public final class MCAgentServer {
         instance.submitReload("startup");
     }
 
-    /** The server root that owns {@code config/} and {@code logs/}: {@code <root>/plugins/MCAgent} -> {@code <root>}. */
-    private static Path serverDirectory(MCAgentPlugin plugin) {
-        Path dataFolder = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
+    /** The server root that owns {@code logs/} and {@code plugins/}: {@code <root>/plugins/MCAgent} -> {@code <root>}. */
+    private static Path serverDirectory(Path dataFolder) {
         Path plugins = dataFolder.getParent();
         Path root = plugins == null ? null : plugins.getParent();
         if (root == null) {
@@ -82,8 +82,24 @@ public final class MCAgentServer {
         return root;
     }
 
+    /** The data folder as shown in command output, relative to the server root. */
+    private String dataDirDisplay() {
+        return serverDir.relativize(dataDir).toString().replace('\\', '/');
+    }
+
     public static MCAgentServer get() {
         return INSTANCE;
+    }
+
+    /**
+     * Paper keeps all MCAgent files flat in {@code plugins/MCAgent}. The shared default
+     * {@code mcagent/workspace} is relative to Fabric's {@code config/}, so map it to the
+     * equivalent directory under the Paper data folder.
+     */
+    static void applyDataFolderDefaults(MCAgentConfig config) {
+        if ("mcagent/workspace".equals(config.agent.workspace.rootDir)) {
+            config.agent.workspace.rootDir = "workspace";
+        }
     }
 
     /** Queue a config reload + gateway reconnect without blocking the server thread. */
@@ -134,8 +150,8 @@ public final class MCAgentServer {
         MCAgentConfig newConfig;
         MCAgentPrompts.Content newPrompts;
         try {
-            newConfig = MCAgentConfig.load(configDir);
-            newPrompts = MCAgentPrompts.load(configDir);
+            newConfig = MCAgentConfig.load(dataDir);
+            newPrompts = MCAgentPrompts.load(dataDir);
         } catch (Exception e) {
             // Keep the old runtime: a typo in the config/prompt files should not take the bot offline.
             lifecycleStatus = (runtime == null ? "start failed: " : "reload failed (kept old): ") + e.getMessage();
@@ -143,6 +159,7 @@ public final class MCAgentServer {
             DetailedLog.event("lifecycle", "reload failed reason=" + reason + " error=" + e);
             return;
         }
+        applyDataFolderDefaults(newConfig);
         loadedConfig = newConfig;
         DetailedLog.configure(
                 serverDir.resolve(newConfig.agent.detailedLogFile),
@@ -185,7 +202,7 @@ public final class MCAgentServer {
         if (!newConfig.enabled) {
             stopOldRuntime();
             lifecycleStatus = "disabled (enabled=false)";
-            LOGGER.info("MCAgent is disabled in config/{}", MCAgentConfig.FILE_NAME);
+            LOGGER.info("MCAgent is disabled in {}/{}", dataDirDisplay(), MCAgentConfig.FILE_NAME);
             DetailedLog.event("lifecycle", "disabled (enabled=false)");
             return;
         }
@@ -585,7 +602,7 @@ public final class MCAgentServer {
                 .append(" entries=").append(report.entries())
                 .append(" warnings=").append(report.warnings().size())
                 .append(" | requireReadBeforeCommand=").append(store.requireReadBeforeCommand())
-                .append(" | dir=config/mcagent/").append(KnowledgeBaseStore.DIR_NAME);
+                .append(" | dir=").append(dataDirDisplay()).append('/').append(KnowledgeBaseStore.DIR_NAME);
         for (KnowledgeBaseStore.Base base : store.bases()) {
             text.append("\n- ").append(base.id()).append("（").append(base.name()).append("，")
                     .append(base.role().name().toLowerCase()).append("，")
@@ -667,7 +684,7 @@ public final class MCAgentServer {
                 .append(" | summaries=").append(rt.summaries == null ? 0 : rt.summaries.size())
                 .append(" | sessions=").append(rt.conversations.size())
                 .append(" | jobs=").append(rt.maintenance == null ? "off" : rt.maintenance.stats())
-                .append(" | dir=config/mcagent/").append(MemoryStore.DIR_NAME);
+                .append(" | dir=").append(dataDirDisplay()).append('/').append(MemoryStore.DIR_NAME);
         if (!stats.lastError().isBlank()) {
             text.append(" | lastError=").append(stats.lastError());
         }
@@ -935,11 +952,11 @@ public final class MCAgentServer {
         Runtime(MCAgentConfig config, MCAgentPrompts.Content prompts) {
             this.config = config;
             this.knowledge = config.agent.knowledge.enabled
-                    ? new KnowledgeBaseStore(configDir, config.agent.knowledge) : null;
+                    ? new KnowledgeBaseStore(dataDir, config.agent.knowledge) : null;
             if (this.knowledge != null) {
                 LOGGER.info("MCAgent knowledge loaded: {}", this.knowledge.lastReport().summary());
             }
-            Path memoryDir = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(MemoryStore.DIR_NAME);
+            Path memoryDir = dataDir.resolve(MemoryStore.DIR_NAME);
             this.memory = config.agent.memory.enabled ? new MemoryStore(memoryDir, config.agent.memory) : null;
             if (this.memory != null) {
                 LOGGER.info("MCAgent memory loaded: {} (group={}, sessionPersist={}, background={})",
@@ -953,21 +970,21 @@ public final class MCAgentServer {
                             config.agent.history.maxSessions)
                     : null;
             this.workspace = config.agent.tools.workspace
-                    ? new WorkspaceStore(configDir, serverDir, config.agent.workspace) : null;
+                    ? new WorkspaceStore(dataDir, dataDir, serverDir, config.agent.workspace) : null;
             if (this.workspace != null) {
                 LOGGER.info("MCAgent workspace: {}", this.workspace.statusText());
             }
             this.groupMessages = config.groupMessages.enabled
-                    ? new GroupMessageStore(configDir, config.groupMessages.maxMessages) : null;
+                    ? new GroupMessageStore(dataDir, config.groupMessages.maxMessages) : null;
             this.gameMessages = config.gameChat.enabled
-                    ? new GroupMessageStore(configDir, config.groupMessages.maxMessages, "game-messages") : null;
+                    ? new GroupMessageStore(dataDir, config.groupMessages.maxMessages, "game-messages") : null;
             boolean activationActive = this.groupMessages != null && config.groupMessages.activation.enabled;
             boolean gameActivationActive = this.gameMessages != null && config.groupMessages.activation.enabled;
             this.proactiveLimiter = activationActive || gameActivationActive
                     ? new ProactiveMessageLimiter(config.groupMessages.activation.botPerMinute,
                             config.groupMessages.activation.groupPerMinute,
                             config.groupMessages.activation.groupPerDay,
-                            configDir.resolve(MCAgentPrompts.DIR_NAME).resolve("proactive-state.json"))
+                            dataDir.resolve("proactive-state.json"))
                     : null;
             if (this.groupMessages != null) {
                 LOGGER.info("MCAgent group messages: enabled, maxMessages={}, activation={}",
@@ -992,12 +1009,12 @@ public final class MCAgentServer {
                     config.agent.history.maxSessions,
                     sessionsFile);
             try {
-                this.authStore = QQAuthStore.load(configDir);
+                this.authStore = QQAuthStore.load(dataDir);
             } catch (Exception e) {
                 throw new IllegalStateException("cannot load QQ auth store: " + e.getMessage(), e);
             }
             try {
-                this.bindStore = QQBindStore.load(configDir);
+                this.bindStore = QQBindStore.load(dataDir);
             } catch (Exception e) {
                 throw new IllegalStateException("cannot load QQ bind store: " + e.getMessage(), e);
             }
@@ -1095,7 +1112,7 @@ public final class MCAgentServer {
                             ? MCAgentServer.gameBindings(this.bindStore, member)
                             : this.bindStore.bindingsFor(group, member),
                     attachments);
-            this.agentCore.setPromptDir(configDir);
+            this.agentCore.setPromptDir(dataDir);
             this.groupActivation = this.groupMessages != null
                     ? new GroupActivationService(config.llm, config.groupMessages.activation,
                             this.groupMessages, model, MCAgentServer.this::wasHandledAsAt,

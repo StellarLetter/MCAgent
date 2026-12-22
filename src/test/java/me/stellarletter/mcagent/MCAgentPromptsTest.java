@@ -20,8 +20,8 @@ class MCAgentPromptsTest {
     void createsDefaultFilesAndReadsEditedPrompt() throws Exception {
         MCAgentPrompts.Content defaults = MCAgentPrompts.load(tempDir);
 
-        assertTrue(Files.exists(tempDir.resolve("mcagent/system-prompt.txt")));
-        assertTrue(Files.exists(tempDir.resolve("mcagent/user-message.txt")));
+        assertTrue(Files.exists(tempDir.resolve("system-prompt.txt")));
+        assertTrue(Files.exists(tempDir.resolve("user-message.txt")));
         assertTrue(defaults.systemPrompt().contains("execute_game_command"));
         assertTrue(defaults.systemPrompt().contains("request_qq_auth"));
         assertTrue(defaults.systemPrompt().contains("request_qq_bind"));
@@ -31,8 +31,8 @@ class MCAgentPromptsTest {
         assertTrue(defaults.systemPrompt().contains("单独一行 --- 分隔"));
         assertTrue(defaults.userMessageTemplate().contains("{message}"));
 
-        Files.writeString(tempDir.resolve("mcagent/system-prompt.txt"), "custom system", StandardCharsets.UTF_8);
-        Files.writeString(tempDir.resolve("mcagent/user-message.txt"), "U:{nickname}:{message}", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("system-prompt.txt"), "custom system", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("user-message.txt"), "U:{nickname}:{message}", StandardCharsets.UTF_8);
         MCAgentPrompts.Content custom = MCAgentPrompts.load(tempDir);
 
         assertEquals("custom system", custom.systemPrompt());
@@ -42,15 +42,15 @@ class MCAgentPromptsTest {
     @Test
     void rejectsMissingMessagePlaceholderAndEmptySystemPrompt() throws Exception {
         MCAgentPrompts.Content prompts = MCAgentPrompts.load(tempDir);
-        Files.writeString(tempDir.resolve("mcagent/user-message.txt"), "no placeholder", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("user-message.txt"), "no placeholder", StandardCharsets.UTF_8);
         assertThrows(IOException.class, () -> MCAgentPrompts.load(tempDir));
 
-        Files.writeString(tempDir.resolve("mcagent/user-message.txt"), "{message}", StandardCharsets.UTF_8);
-        Files.writeString(tempDir.resolve("mcagent/system-prompt.txt"), "   ", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("user-message.txt"), "{message}", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("system-prompt.txt"), "   ", StandardCharsets.UTF_8);
         assertThrows(IOException.class, () -> MCAgentPrompts.load(tempDir));
 
-        Files.writeString(tempDir.resolve("mcagent/system-prompt.txt"), "ok", StandardCharsets.UTF_8);
-        Files.writeString(tempDir.resolve("mcagent/user-message.txt"), "{message}", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("system-prompt.txt"), "ok", StandardCharsets.UTF_8);
+        Files.writeString(tempDir.resolve("user-message.txt"), "{message}", StandardCharsets.UTF_8);
         assertEquals("ok", MCAgentPrompts.load(tempDir).systemPrompt());
     }
 

@@ -21,7 +21,7 @@ class KnowledgeBaseStoreTest {
 
     @Test
     void loadsBasesEntriesAndCommandAliases() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb");
+        Path kb = tempDir.resolve("kb");
         writeBase(kb, "commands", "指令库", "commands");
         writeEntry(kb, "commands", "give.md", """
                 ---
@@ -74,7 +74,7 @@ class KnowledgeBaseStoreTest {
 
     @Test
     void reloadPicksUpEditedAndAddedEntries() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb");
+        Path kb = tempDir.resolve("kb");
         writeBase(kb, "commands", "指令库", "commands");
         writeEntry(kb, "commands", "list.md", entry("list", "旧内容", "list"));
         KnowledgeBaseStore store = new KnowledgeBaseStore(tempDir, new MCAgentConfig.Knowledge());
@@ -125,7 +125,7 @@ class KnowledgeBaseStoreTest {
 
     @Test
     void malformedEntriesAndBasesAreSkippedWithWarnings() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb");
+        Path kb = tempDir.resolve("kb");
         writeBase(kb, "commands", "指令库", "commands");
         writeEntry(kb, "commands", "good.md", entry("good", "好条目", "good"));
         writeEntry(kb, "commands", "empty.md", """

@@ -21,7 +21,8 @@ import com.google.gson.GsonBuilder;
 /**
  * QQ-to-Minecraft-player bindings. A QQ identity may be bound to several
  * Minecraft accounts, but one Minecraft account (UUID) can only be bound to a
- * single QQ identity. Approvals persist in {@code config/mcagent/bindings.json};
+ * single QQ identity. Approvals persist in {@code bindings.json} in the MCAgent
+ * data directory (Fabric: {@code config/mcagent/}, Paper: {@code plugins/MCAgent/});
  * pending receipts are memory-only and expire. QQ identity is scoped to
  * (group_openid, member_openid) because QQ event openids are group-scoped.
  */
@@ -91,12 +92,12 @@ public final class QQBindStore {
         this.clock = clock;
     }
 
-    public static QQBindStore load(Path configDir) throws IOException {
-        return load(configDir, System::currentTimeMillis);
+    public static QQBindStore load(Path dataDir) throws IOException {
+        return load(dataDir, System::currentTimeMillis);
     }
 
-    static QQBindStore load(Path configDir, LongSupplier clock) throws IOException {
-        Path file = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(FILE_NAME);
+    static QQBindStore load(Path dataDir, LongSupplier clock) throws IOException {
+        Path file = dataDir.resolve(FILE_NAME);
         Files.createDirectories(file.getParent());
         QQBindStore store = new QQBindStore(file, clock);
         if (Files.exists(file)) {

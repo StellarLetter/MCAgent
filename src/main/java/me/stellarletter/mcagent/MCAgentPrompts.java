@@ -9,10 +9,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Prompts are plain UTF-8 text files under {@code config/mcagent/}. Editing
- * them and running /mcagent reload applies the new text to the next request.
+ * Prompts are plain UTF-8 text files in the MCAgent data directory (Fabric:
+ * {@code config/mcagent/}, Paper: {@code plugins/MCAgent/}). Editing them and
+ * running /mcagent reload applies the new text to the next request.
  */
 public final class MCAgentPrompts {
+    /** Name of the MCAgent data directory under Fabric's {@code config/}. */
     public static final String DIR_NAME = "mcagent";
     public static final String SYSTEM_FILE = "system-prompt.txt";
     public static final String USER_MESSAGE_FILE = "user-message.txt";
@@ -45,8 +47,8 @@ public final class MCAgentPrompts {
     private MCAgentPrompts() {
     }
 
-    public static Content load(Path configDir) throws IOException {
-        Path directory = configDir.resolve(DIR_NAME);
+    public static Content load(Path dataDir) throws IOException {
+        Path directory = dataDir;
         Files.createDirectories(directory);
         Path systemFile = directory.resolve(SYSTEM_FILE);
         Path userFile = directory.resolve(USER_MESSAGE_FILE);
@@ -74,15 +76,12 @@ public final class MCAgentPrompts {
     /**
      * Reads a debug prompt file named by the QQ {@code /prompt} command, the same way
      * {@link #load} reads {@code system-prompt.txt}: a plain UTF-8 file that becomes the
-     * whole system prompt for that round. Relative names resolve under
-     * {@code config/mcagent/}; absolute names must stay inside that directory, and
-     * symlinks are resolved before the check. Blank files are rejected.
+     * whole system prompt for that round. Relative names resolve under the MCAgent data
+     * directory; absolute names must stay inside that directory, and symlinks are
+     * resolved before the check. Blank files are rejected.
      */
-    public static String loadDebugPrompt(Path configDir, String fileName) throws IOException {
-        if (!DIR_NAME.equals(configDir.getFileName() == null ? null : configDir.getFileName().toString())) {
-            configDir = configDir.resolve(DIR_NAME);
-        }
-        Path base = configDir.toRealPath();
+    public static String loadDebugPrompt(Path dataDir, String fileName) throws IOException {
+        Path base = dataDir.toRealPath();
         Path relative;
         try {
             relative = Path.of(fileName.trim());

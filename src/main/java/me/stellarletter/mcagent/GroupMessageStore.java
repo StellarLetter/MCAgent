@@ -29,7 +29,8 @@ import com.google.gson.JsonParser;
 
 /**
  * Rolling per-group log of full-group messages under
- * {@code config/mcagent/group-messages/<group>.jsonl}. Only the newest
+ * {@code group-messages/<group>.jsonl} in the MCAgent data directory (Fabric:
+ * {@code config/mcagent/}, Paper: {@code plugins/MCAgent/}). Only the newest
  * {@code maxMessages} per group are kept in memory and on disk. All access
  * happens on the MCAgent-GroupMessages thread (or the command thread for
  * status), never on the Minecraft main thread.
@@ -94,13 +95,13 @@ public final class GroupMessageStore {
     private final Map<String, Set<String>> messageIds = new HashMap<>();
     private volatile String lastError = "";
 
-    public GroupMessageStore(Path configDir, int maxMessages) {
-        this(configDir, maxMessages, DIR_NAME);
+    public GroupMessageStore(Path dataDir, int maxMessages) {
+        this(dataDir, maxMessages, DIR_NAME);
     }
 
     /** Same rolling store in another runtime-data directory (e.g. game chat). */
-    public GroupMessageStore(Path configDir, int maxMessages, String directoryName) {
-        this.directory = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(directoryName);
+    public GroupMessageStore(Path dataDir, int maxMessages, String directoryName) {
+        this.directory = dataDir.resolve(directoryName);
         this.maxMessages = Math.max(1, maxMessages);
         try {
             Files.createDirectories(directory);

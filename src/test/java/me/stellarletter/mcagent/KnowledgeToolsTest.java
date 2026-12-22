@@ -19,7 +19,7 @@ class KnowledgeToolsTest {
     Path tempDir;
 
     private KnowledgeBaseStore store() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb");
+        Path kb = tempDir.resolve("kb");
         Path commands = kb.resolve("mc-commands");
         Files.createDirectories(commands);
         Files.writeString(commands.resolve("base.json"),

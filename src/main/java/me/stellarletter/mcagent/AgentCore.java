@@ -61,8 +61,8 @@ public final class AgentCore {
     }
 
     /** Enables the QQ-side {@code /prompt} debug command; without it the command is ignored. */
-    public void setPromptDir(Path configDir) {
-        this.promptDir = configDir == null ? null : configDir.resolve(MCAgentPrompts.DIR_NAME);
+    public void setPromptDir(Path dataDir) {
+        this.promptDir = dataDir;
     }
 
     /** Called when this runtime is being replaced by a reload or server shutdown. */

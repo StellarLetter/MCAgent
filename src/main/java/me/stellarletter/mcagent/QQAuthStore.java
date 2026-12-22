@@ -18,8 +18,9 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 /**
- * QQ-side authentication state. Approvals persist in
- * {@code config/mcagent/auth.json}; pending receipts are memory-only and expire.
+ * QQ-side authentication state. Approvals persist in {@code auth.json} in the
+ * MCAgent data directory (Fabric: {@code config/mcagent/}, Paper:
+ * {@code plugins/MCAgent/}); pending receipts are memory-only and expire.
  * Identity is scoped to (group_openid, member_openid) because QQ event openids
  * are group-scoped.
  */
@@ -101,12 +102,12 @@ public final class QQAuthStore {
         this.clock = clock;
     }
 
-    public static QQAuthStore load(Path configDir) throws IOException {
-        return load(configDir, System::currentTimeMillis);
+    public static QQAuthStore load(Path dataDir) throws IOException {
+        return load(dataDir, System::currentTimeMillis);
     }
 
-    static QQAuthStore load(Path configDir, LongSupplier clock) throws IOException {
-        Path file = configDir.resolve(MCAgentPrompts.DIR_NAME).resolve(FILE_NAME);
+    static QQAuthStore load(Path dataDir, LongSupplier clock) throws IOException {
+        Path file = dataDir.resolve(FILE_NAME);
         Files.createDirectories(file.getParent());
         QQAuthStore store = new QQAuthStore(file, clock);
         if (Files.exists(file)) {

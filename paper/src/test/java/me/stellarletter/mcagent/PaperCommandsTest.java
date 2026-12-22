@@ -78,7 +78,7 @@ class PaperCommandsTest {
         }
 
         assertEquals("MCAgent", yaml.get("name"));
-        assertEquals("0.15.0", String.valueOf(yaml.get("version")));
+        assertEquals("0.16.0", String.valueOf(yaml.get("version")));
         assertEquals("me.stellarletter.mcagent.MCAgentPlugin", yaml.get("main"));
         // Paper 26.4.1 declares currentApiVersion 26.4.1; 26.4 is accepted by
         // its ApiVersion checker (not newer than current, not below minimum).

@@ -141,8 +141,21 @@ class PaperToolsTest {
                 Class.forName("org.jcodec.api.awt.AWTSequenceEncoder").getName());
     }
 
+    @Test
+    void dataFolderDefaultsMapLegacyWorkspacePathToFlatDirectory() {
+        MCAgentConfig config = MCAgentConfig.defaults();
+        assertEquals("mcagent/workspace", config.agent.workspace.rootDir);
+        MCAgentServer.applyDataFolderDefaults(config);
+        assertEquals("workspace", config.agent.workspace.rootDir);
+
+        MCAgentConfig custom = MCAgentConfig.defaults();
+        custom.agent.workspace.rootDir = "custom/ws";
+        MCAgentServer.applyDataFolderDefaults(custom);
+        assertEquals("custom/ws", custom.agent.workspace.rootDir);
+    }
+
     private KnowledgeBaseStore knowledge() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb/mc-commands");
+        Path kb = tempDir.resolve("kb/mc-commands");
         Files.createDirectories(kb);
         Files.writeString(kb.resolve("base.json"),
                 "{\"name\":\"我的世界游戏指令\",\"description\":\"测试\",\"role\":\"commands\"}",
