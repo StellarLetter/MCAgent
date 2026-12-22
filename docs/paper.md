@@ -76,7 +76,7 @@ Fabric 主工程版本保持 0.14.1；Paper 子工程版本 0.16.1，产物 `MCA
 ```powershell
 $env:JAVA_HOME = 'D:\Java\jdk-25.0.4.1+1'
 $env:GRADLE_USER_HOME = 'D:\Gradle\home'
-cd D:\COSMOS\SMP\mods\MCAgent
+cd D:\COSMOS\SMP\plugins\MCAgent
 .\gradlew.bat -p paper build        # Paper 插件：paper/build/libs/MCAgent-Paper-0.16.1.jar（数据目录 plugins/MCAgent）
 .\gradlew.bat test build            # Fabric 主工程：build/libs/MCAgent-0.14.1.jar
 ```
