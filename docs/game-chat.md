@@ -2,6 +2,8 @@
 
 MCAgent 除了 QQ 群消息外，也把 Minecraft 游戏内公共聊天作为消息来源。游戏内消息与 QQ 群消息共用同一套 Agent、工具、知识库、记忆与权限判定，但按来源隔离会话/记忆作用域，并把回复发回来源渠道。
 
+> Fabric 版入口是 `ServerMessageEvents.CHAT_MESSAGE`（`ChatType.CHAT`）；Paper 插件版（0.15.0）入口是 `AsyncChatEvent`（读取 `originalMessage()`），指令通过 `plugin.yml` 注册，工具主线程调度改用 `GlobalRegionScheduler`。行为、线程与数据格式一致，平台层映射详见 [paper.md](paper.md)。
+
 ## 行为映射
 
 | 游戏内输入 | 等同的 QQ 行为 | 处理 |
@@ -13,7 +15,7 @@ MCAgent 除了 QQ 群消息外，也把 Minecraft 游戏内公共聊天作为消
 
 - 机器人称呼统一使用顶层 `botNames`（默认 `["MCAgent"]`），同时用于 QQ 全量消息判断、游戏内 @ 识别和游戏全量消息判断。匹配 `@名字` 时忽略大小写、优先匹配较长的名字；`@MCAgent2` 这类后面紧跟 ASCII 字母/数字/下划线的文本不算匹配，`@小助手你好` 这类后面直接跟中文的写法算匹配。所有匹配到的 `@名字` 都会从消息内容中去掉。
 - 游戏内非 @ 消息即使以 `/sudo` 开头也**不会**获得 sudo（与 QQ 全量消息触发的主动激活轮次一致：主动轮永不解析 `/sudo`）。
-- 游戏内聊天只处理公共聊天（`ChatType.CHAT`）。`/msg`、队伍消息、`/me` 等其他聊天类型以及所有 `/` 命令消息不会进入游戏聊天入口（`/sudo` 命令除外）。
+- 游戏内聊天只处理公共聊天（Fabric：`ChatType.CHAT`；Paper：普通玩家聊天触发的 `AsyncChatEvent`）。`/msg`、队伍消息、`/me` 等其他聊天类型以及所有 `/` 命令消息不会进入游戏聊天入口（`/sudo` 命令除外）。
 
 ## 配置
 
@@ -62,13 +64,13 @@ MCAgent 除了 QQ 群消息外，也把 Minecraft 游戏内公共聊天作为消
 - 游戏会话使用伪群标识 `mcagent:game-chat`，成员标识为玩家 UUID；与 QQ 群会话/群共享记忆不混用。游戏内记忆和 QQ 记忆默认独立。
 - 游戏轮次的身份备注写“当前发言者是游戏内玩家「名字」”，并说明其绑定 QQ 身份是否已认证、本轮 sudo 状态和可用的文件工具 scope；QQ 轮次保持原有备注。
 - `request_qq_auth` 与 `request_qq_bind` 只在 QQ 群轮次可用；游戏内轮次不提供（避免用伪群 id 生成 QQ 回执）。
-- 回复：@ 直接轮与失败兜底的最终文字通过服务端 `broadcastSystemMessage` 广播到所有在线玩家，前缀为 `[<botNames 第一个名字>] `（默认 `[MCAgent] `），仍按 `llm.maxReplyCodePoints` 拆段、每轮最多 5 段；发送通过 `server.executeIfPossible(...)` 回到主线程。游戏内回复不转发到 QQ 群，QQ 回复也不转发到游戏内。QQ 0.11.0 起回复使用 QQ Markdown；游戏内聊天不渲染 Markdown，追加的游戏规则要求模型在游戏轮次使用纯文本（不用 Markdown 标记、不用 `---` 分条），清洗和超长分段仍沿用同一套 `TextSanitizer`。
+- 回复：@ 直接轮与失败兜底的最终文字广播到所有在线玩家，前缀为 `[<botNames 第一个名字>] `（默认 `[MCAgent] `），仍按 `llm.maxReplyCodePoints` 拆段、每轮最多 5 段；发送回到主线程（Fabric：`server.executeIfPossible(...)` + `broadcastSystemMessage`；Paper：`GlobalRegionScheduler` 上向在线玩家与控制台发送 Adventure Component）。游戏内回复不转发到 QQ 群，QQ 回复也不转发到游戏内。QQ 0.11.0 起回复使用 QQ Markdown；游戏内聊天不渲染 Markdown，追加的游戏规则要求模型在游戏轮次使用纯文本（不用 Markdown 标记、不用 `---` 分条），清洗和超长分段仍沿用同一套 `TextSanitizer`。
 
 ## 线程与数据
 
-- `MCAgent-GameChat`：低优先级单线程，处理游戏内聊天入队、@ 识别、限流与直接轮投递；`ServerMessageEvents.CHAT_MESSAGE` 回调只入队。
+- `MCAgent-GameChat`：低优先级单线程，处理游戏内聊天入队、@ 识别、限流与直接轮投递；Fabric 的 `ServerMessageEvents.CHAT_MESSAGE` / Paper 的 `AsyncChatEvent` 回调只入队。
 - `MCAgent-GameMessages`：游戏全量消息的落盘与 LLM 判断（独立于 QQ 的 `MCAgent-GroupMessages`）。
-- `MCAgent-Worker`：Agent/LLM/工具执行；工具通过 `server.execute` 回到主线程。
+- `MCAgent-Worker`：Agent/LLM/工具执行；工具通过 `server.execute`（Fabric）或 `GlobalRegionScheduler.execute`（Paper）回到主线程。
 - 游戏全量消息保存在 `config/mcagent/game-messages/`（JSONL，格式与 `group-messages` 相同；伪群 id 含冒号，文件名用哈希）。文件含玩家名、UUID 与聊天内容，属于运行数据，不进 git、不公开分享。
 - 旧配置里的 `groupMessages.activation.names` 不再读取；升级后如自定义过称呼，请把同样的内容写到顶层 `botNames`（未写时默认 `MCAgent`）。
 

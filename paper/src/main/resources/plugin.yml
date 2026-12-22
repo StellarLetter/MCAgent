@@ -1,0 +1,19 @@
+name: MCAgent
+version: '${version}'
+main: me.stellarletter.mcagent.MCAgentPlugin
+api-version: '26.4'
+description: QQ group and in-game chat @ assistant backed by an independent official QQ bot
+authors:
+  - StellarLetter
+website: https://shuomc.dpdns.org
+commands:
+  mcagent:
+    description: MCAgent management, QQ auth approval and game account binding
+    usage: /mcagent
+  sudo:
+    description: Request one sudo-authorized MCAgent round (bound authenticated owner/admin only)
+    usage: /sudo <request>
+permissions:
+  mcagent.admin:
+    description: Use /mcagent management subcommands (status, reload, kb, memory)
+    default: op
