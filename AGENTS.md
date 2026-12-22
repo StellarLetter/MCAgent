@@ -1,6 +1,6 @@
 # AGENTS.md — MCAgent 工作区说明
 
-MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手。设计文档见 `docs/`，行为以 `README.md` 为准。
+MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手，同时提供 Paper 插件版（`paper/` 独立 Gradle 子工程，0.15.0；Fabric 主工程仍为 0.14.0）。设计文档见 `docs/`（Paper 平台层见 `docs/paper.md`），行为以 `README.md` 为准。
 
 ## 1. 修改流程：先 fork，完成后合并
 
@@ -57,6 +57,7 @@ cd D:\COSMOS\SMP\.worktrees\MCAgent\<task-slug>
 - 产物 `build/libs/MCAgent-<version>.jar`。
 - 命令树/参数类型变更时，除单测外要保留 `MCAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `StringArgument.greedyString()` / `getString()`）；`/mcagent` 与 `/sudo` 都要覆盖。
 - 测试不启动 Minecraft 服务端；涉及服务端线程的工具执行通过假 executor 验证。
+- Paper 插件版：`paper/` 是独立 Gradle 子工程（复用根 wrapper：`.\gradlew.bat -p paper build`），版本 0.15.0，产物 `paper/build/libs/MCAgent-Paper-0.15.0.jar`；Java 25，compileOnly Paper API `26.4.1.build.81-alpha`（repo `https://repo.papermc.io/repository/maven-public/`），JCodec 0.2.5 原样打包进 jar。`paper` 的 sourceSets 复用根工程 `src/main/java`（仅排除 8 个平台耦合文件：`MCAgentMod`、`MCAgentCommands`、`MCAgentServer`、`ExecuteGameCommandTool`、`ListPlayersTool`、`ServerStatusTool`、`ToolContext`、`ToolExecutor`）与 `src/main/resources`（仅排除 `fabric.mod.json`），平台层替代实现放在 `paper/src/main/java` 同包同名类；知识库与默认提示词资源只有一份（根工程），不得复制/改动。改共享源码或资源后须同时跑通 `.\gradlew.bat test build` 与 `.\gradlew.bat -p paper build`；Paper 平台测试为 `PaperCommandsTest`/`PaperToolsTest`，`verifyPluginJar` 会校验 jar 内容。Paper 版没有自动部署任务，不写入共享测试服。
 
 ## 3. 部署到本地测试服
 
@@ -81,7 +82,7 @@ cd D:\COSMOS\SMP\mods\MCAgent
 
 ## 5. 其他约定
 
-- 线程边界：模型/QQ 网络/游戏聊天不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`；不碰游戏状态的记忆与文件工作区工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `MCAgent-Memory` 上进行；游戏聊天入口、全量消息判断分别在 `MCAgent-GameChat`、`MCAgent-GameMessages` 上进行，聊天事件回调只入队。
+- 线程边界：模型/QQ 网络/游戏聊天不占 Minecraft 主线程；需要游戏状态的工具通过 `server.execute(...)`（Fabric）或 Paper 的 `GlobalRegionScheduler.execute(...)` 回到主线程；不碰游戏状态的记忆与文件工作区工具声明 `runsOnServerThread()=false`，由 agent worker 直接执行。额外的模型调用（记忆摘要/抽取）只在独立低优先级执行器 `MCAgent-Memory` 上进行；游戏聊天入口、全量消息判断分别在 `MCAgent-GameChat`、`MCAgent-GameMessages` 上进行，聊天事件回调只入队。
 - 游戏内聊天（0.12.0）：游戏内 `@botNames` 直接轮等同 QQ @，非 @ 消息等同群全量消息；`botNames` 是 QQ 判断器与游戏内共用的唯一称呼配置（默认 `["MCAgent"]`）。游戏全量消息在 `config/mcagent/game-messages/`（运行数据，含玩家名/UUID/聊天文本，不进 git、不公开）；游戏主动轮只能调用 `send_game_message` 发言且 `sudo=false`；游戏身份用伪群 `mcagent:game-chat` + 玩家 UUID，角色由 `bindings.json` → `auth.json` 推导；`/sudo` 玩家专用根命令与 `@名字 /sudo ...` 只对绑定到已认证 owner/admin 的游戏账号生效，OP 本身不授权；游戏回复在主线程广播为 `[<botNames 第一个名字>] ...`（默认 `[MCAgent]`），不转发 QQ；`request_qq_auth`/`request_qq_bind` 在游戏轮次隐藏。
 - 消息附件（0.13.0）：QQ 群消息的 `attachments`/`msg_elements` 在 `GroupAtMessage` 解析为有序 parts；附件下载、图片校验/缩放/JPEG 重编码、视频首帧（JCodec 0.2.5，jar-in-jar）与小文本文件摘录只在 `MCAgent-Worker` 线程、模型调用前由 `AttachmentProcessor` 做（不占网关/主线程）；只允许 `agent.attachments.allowedHosts` 的 HTTPS 主机（默认 `multimedia.nt.qq.com.cn`，不跟随重定向、默认 443 端口、无 userinfo），按类型限制字节数、超时与解码像素上限；图片/首帧以 OpenAI 多模态 content parts 发给当前模型且只进本轮请求（不进会话历史），全量消息存储/判断只存 `displayText()` 的附件标记；附件内容是不可信数据，不授予权限；详细日志只记附件元数据，不写 data URL 或完整附件 URL。
 - 文件工作区（2026-12-19）：`shared` 任意会话可读写（内容默认不可信）、`safe` 仅认证 owner/admin、`scope=any` 与 `workspace_delete` 仅本轮 sudo 可用且限服务器目录内；权限只由服务端 `AgentRequest.authRole()/sudo()` 判定，不要改成信任模型参数或聊天自称。
