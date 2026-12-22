@@ -1,6 +1,6 @@
 # AGENTS.md — MCAgent 工作区说明
 
-MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手，同时提供 Paper 插件版（`paper/` 独立 Gradle 子工程，0.16.0；Fabric 主工程仍为 0.14.0）。设计文档见 `docs/`（Paper 平台层见 `docs/paper.md`），行为以 `README.md` 为准。
+MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手，同时提供 Paper 插件版（`paper/` 独立 Gradle 子工程，0.16.1；Fabric 主工程仍为 0.14.1）。设计文档见 `docs/`（Paper 平台层见 `docs/paper.md`），行为以 `README.md` 为准。
 
 ## 1. 修改流程：先 fork，完成后合并
 
@@ -57,7 +57,7 @@ cd D:\COSMOS\SMP\.worktrees\MCAgent\<task-slug>
 - 产物 `build/libs/MCAgent-<version>.jar`。
 - 命令树/参数类型变更时，除单测外要保留 `MCAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `StringArgument.greedyString()` / `getString()`）；`/mcagent` 与 `/sudo` 都要覆盖。
 - 测试不启动 Minecraft 服务端；涉及服务端线程的工具执行通过假 executor 验证。
-- Paper 插件版：`paper/` 是独立 Gradle 子工程（复用根 wrapper：`.\gradlew.bat -p paper build`），版本 0.16.0，产物 `paper/build/libs/MCAgent-Paper-0.16.0.jar`；Java 25，compileOnly Paper API `26.4.1.build.81-alpha`（repo `https://repo.papermc.io/repository/maven-public/`），JCodec 0.2.5 原样打包进 jar。`paper` 的 sourceSets 复用根工程 `src/main/java`（仅排除 8 个平台耦合文件：`MCAgentMod`、`MCAgentCommands`、`MCAgentServer`、`ExecuteGameCommandTool`、`ListPlayersTool`、`ServerStatusTool`、`ToolContext`、`ToolExecutor`）与 `src/main/resources`（仅排除 `fabric.mod.json`），平台层替代实现放在 `paper/src/main/java` 同包同名类；知识库与默认提示词资源只有一份（根工程），不得复制/改动。改共享源码或资源后须同时跑通 `.\gradlew.bat test build` 与 `.\gradlew.bat -p paper build`；Paper 平台测试为 `PaperCommandsTest`/`PaperToolsTest`，`verifyPluginJar` 会校验 jar 内容。Paper 版没有自动部署任务，不写入共享测试服。
+- Paper 插件版：`paper/` 是独立 Gradle 子工程（复用根 wrapper：`.\gradlew.bat -p paper build`），版本 0.16.1，产物 `paper/build/libs/MCAgent-Paper-0.16.1.jar`；Java 25，compileOnly Paper API `26.4.1.build.81-alpha`（repo `https://repo.papermc.io/repository/maven-public/`），JCodec 0.2.5 原样打包进 jar。`paper` 的 sourceSets 复用根工程 `src/main/java`（仅排除 8 个平台耦合文件：`MCAgentMod`、`MCAgentCommands`、`MCAgentServer`、`ExecuteGameCommandTool`、`ListPlayersTool`、`ServerStatusTool`、`ToolContext`、`ToolExecutor`）与 `src/main/resources`（仅排除 `fabric.mod.json`），平台层替代实现放在 `paper/src/main/java` 同包同名类；知识库与默认提示词资源只有一份（根工程），不得复制/改动。改共享源码或资源后须同时跑通 `.\gradlew.bat test build` 与 `.\gradlew.bat -p paper build`；Paper 平台测试为 `PaperCommandsTest`/`PaperToolsTest`，`verifyPluginJar` 会校验 jar 内容。Paper 版没有自动部署任务，不写入共享测试服。
 
 ## 3. 部署到本地测试服
 

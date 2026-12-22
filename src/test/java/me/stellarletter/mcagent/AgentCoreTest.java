@@ -115,6 +115,18 @@ class AgentCoreTest {
     }
 
     @Test
+    void modelAuthFailureGetsConfigurationReply() {
+        AtomicReference<String> sent = new AtomicReference<>();
+        AgentCore core = core((messages, tools, timeout) -> {
+            throw new LlmAuthException("LLM 鉴权失败（HTTP 401）");
+        }, null, (group, content, messageId, seq) -> sent.set(content));
+
+        core.handle(MESSAGE);
+
+        assertEquals(AgentCore.AUTH_FAILURE_REPLY, sent.get());
+    }
+
+    @Test
     void closedCoreDoesNotSend() {
         AtomicReference<String> sent = new AtomicReference<>();
         AgentCore core = core((messages, tools, timeout) -> finalTurn("你好"), null,

@@ -266,6 +266,12 @@ public final class MCAgentServer {
                 newConfig.allowedGroupOpenIds.isEmpty() ? "ANY (discovery mode)" : newConfig.allowedGroupOpenIds.size());
         DetailedLog.event("lifecycle", "started llm=" + newConfig.llm.model + " tools=" + next.tools.names()
                 + " allowedGroups=" + (newConfig.allowedGroupOpenIds.isEmpty() ? "ANY" : newConfig.allowedGroupOpenIds.size()));
+        if (newConfig.llm.apiKey.isBlank()) {
+            LOGGER.warn("MCAgent 未配置 LLM API key（llmKeyConfigured=false）：发往 {} 的请求不会携带 Authorization 头，"
+                            + "需要鉴权的服务会失败。请在 {}/{} 中填写 llm.apiKey，或设置环境变量"
+                            + " MCAGENT_LLM_API_KEY / DEEPSEEK_API_KEY。",
+                    newConfig.llm.baseUrl, dataDirDisplay(), MCAgentConfig.FILE_NAME);
+        }
     }
 
     private void stopOldRuntime() {

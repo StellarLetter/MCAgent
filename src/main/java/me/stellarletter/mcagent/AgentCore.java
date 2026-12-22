@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class AgentCore {
     public static final String FALLBACK_REPLY = "助手暂时不可用，请稍后再试。";
+    public static final String AUTH_FAILURE_REPLY = "助手配置有误，请联系服务器管理员。";
     /** A single user message can be answered with at most this many passive QQ replies. */
     public static final int MAX_PASSIVE_REPLIES = 5;
     private static final Logger LOGGER = LoggerFactory.getLogger("MCAgent");
@@ -153,10 +154,14 @@ public final class AgentCore {
             if (!active) {
                 return;
             }
-            LOGGER.warn("MCAgent agent failed for message {}: {}", message.id(), e.toString(), e);
+            if (e instanceof LlmAuthException) {
+                LOGGER.warn("MCAgent LLM 请求被拒绝，消息 {}: {}", message.id(), e.getMessage());
+            } else {
+                LOGGER.warn("MCAgent agent failed for message {}: {}", message.id(), e.toString(), e);
+            }
             DetailedLog.event("error", "message=" + message.id() + " error=" + e
                     + "\n" + DetailedLog.stackTrace(e));
-            send(message, FALLBACK_REPLY);
+            send(message, e instanceof LlmAuthException ? AUTH_FAILURE_REPLY : FALLBACK_REPLY);
         }
     }
 
@@ -194,7 +199,11 @@ public final class AgentCore {
             if (!active) {
                 return;
             }
-            LOGGER.warn("MCAgent proactive agent failed for message {}: {}", message.id(), e.toString(), e);
+            if (e instanceof LlmAuthException) {
+                LOGGER.warn("MCAgent LLM 请求被拒绝（主动轮），消息 {}: {}", message.id(), e.getMessage());
+            } else {
+                LOGGER.warn("MCAgent proactive agent failed for message {}: {}", message.id(), e.toString(), e);
+            }
             DetailedLog.event("error", "message=" + message.id() + " proactive=true error=" + e
                     + "\n" + DetailedLog.stackTrace(e));
             // Deliberately no QQ fallback message in a proactive round.

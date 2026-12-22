@@ -2,6 +2,7 @@ package me.stellarletter.mcagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -81,6 +82,75 @@ class OpenAiAgentModelTest {
 
         assertFalse(turn.hasToolCalls());
         assertEquals("当前在线 3 人。", turn.content());
+    }
+
+    @Test
+    void rejectedRequestWithoutKeyExplainsHowToConfigureIt() throws Exception {
+        AtomicReference<String> authorization = new AtomicReference<>("unset");
+        server = startErrorServer(401, "{\"error\":{\"message\":\"Authentication Fails\"}}", authorization);
+        MCAgentConfig.Llm llm = llm(server);
+        llm.apiKey = "";
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+
+        LlmAuthException error = assertThrows(LlmAuthException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertTrue(error.getMessage().contains("未配置 API key"));
+        assertTrue(error.getMessage().contains("llm.apiKey"));
+        assertTrue(error.getMessage().contains("MCAGENT_LLM_API_KEY"));
+        assertNull(authorization.get());
+    }
+
+    @Test
+    void rejectedApiKeyIsReportedClearly() throws Exception {
+        AtomicReference<String> authorization = new AtomicReference<>();
+        server = startErrorServer(401, "{\"error\":{\"message\":\"Authentication Fails\"}}", authorization);
+        MCAgentConfig.Llm llm = llm(server);
+        llm.apiKey = "wrong-key";
+        OpenAiAgentModel model = new OpenAiAgentModel(llm);
+
+        LlmAuthException error = assertThrows(LlmAuthException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertTrue(error.getMessage().contains("API key 无效"));
+        assertTrue(error.getMessage().contains("llm.apiKey"));
+        assertEquals("Bearer wrong-key", authorization.get());
+    }
+
+    @Test
+    void forbiddenRequestIsReportedAsAccessDenied() throws Exception {
+        server = startErrorServer(403, "{\"error\":{\"message\":\"Forbidden\"}}", new AtomicReference<>());
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        LlmAuthException error = assertThrows(LlmAuthException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertTrue(error.getMessage().contains("HTTP 403"));
+        assertTrue(error.getMessage().contains("无权访问"));
+    }
+
+    @Test
+    void insufficientBalanceIsReportedClearly() throws Exception {
+        server = startErrorServer(402, "{\"error\":{\"message\":\"Insufficient Balance\"}}", new AtomicReference<>());
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        LlmAuthException error = assertThrows(LlmAuthException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertTrue(error.getMessage().contains("HTTP 402"));
+        assertTrue(error.getMessage().contains("余额不足"));
+    }
+
+    @Test
+    void otherHttpErrorsKeepTheGenericMessage() throws Exception {
+        server = startErrorServer(500, "{\"error\":{\"message\":\"Internal Error\"}}", new AtomicReference<>());
+        OpenAiAgentModel model = new OpenAiAgentModel(llm(server));
+
+        IOException error = assertThrows(IOException.class,
+                () -> model.complete(List.of(message("user", "x")), List.of(), Duration.ofSeconds(5)));
+
+        assertFalse(error instanceof LlmAuthException);
+        assertTrue(error.getMessage().startsWith("LLM HTTP 500"));
     }
 
     @Test
@@ -199,6 +269,25 @@ class OpenAiAgentModelTest {
         assertEquals("text", sentParts.get(0).getAsJsonObject().get("type").getAsString());
         assertEquals("data:image/jpeg;base64,AAAA", sentParts.get(1).getAsJsonObject()
                 .getAsJsonObject("image_url").get("url").getAsString());
+    }
+
+    private HttpServer startErrorServer(int status, String body, AtomicReference<String> authorization)
+            throws Exception {
+        HttpServer http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        executor = Executors.newSingleThreadExecutor();
+        http.setExecutor(executor);
+        http.createContext("/v1/chat/completions", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            exchange.getRequestBody().readAllBytes();
+
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        http.start();
+        return http;
     }
 
     private HttpServer startServer(AtomicReference<String> requestBody,
