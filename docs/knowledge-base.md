@@ -4,10 +4,10 @@ MCAgent 从 0.5.0 起内置文件知识库。目标是让模型**按需**读取�
 
 ## 1. 目录与格式
 
-运行时目录为 `config/mcagent/kb/`，每个子目录是一个知识库：
+运行时目录为 `plugins/MCAgent/kb/`，每个子目录是一个知识库：
 
 ```
-config/mcagent/kb/
+plugins/MCAgent/kb/
   mc-common/          # 我的世界游戏知识常识
     base.json
     survival-basics.md
@@ -123,7 +123,7 @@ Java 语法：
 
 ## 5. 默认知识库与来源
 
-首次启动且 `config/mcagent/kb` 不存在时，mod 会把 jar 内 `mcagent/kb-defaults/` 的默认内容释放到该目录（已有目录不覆盖、不合并新默认条目）。默认内容也随本仓库源码维护：`src/main/resources/mcagent/kb-defaults/`，`manifest.txt` 列出要释放的文件。
+首次启动且 `plugins/MCAgent/kb` 不存在时，mod 会把 jar 内 `mcagent/kb-defaults/` 的默认内容释放到该目录（已有目录不覆盖、不合并新默认条目）。默认内容也随本仓库源码维护：`paper/src/main/resources/mcagent/kb-defaults/`，`manifest.txt` 列出要释放的文件。
 
 - `mc-common`（12 条）：生存基础、生命/饥饿、战斗装备、经验附魔、红石、酿造、村民、下界/末地、农业、刷怪、选择器/坐标、死亡重生。权威来源为 [Minecraft Wiki](https://minecraft.wiki/w/Minecraft_Wiki)，每条有 `source` 链接。
 - `mc-commands`（256 条指令条目）：
@@ -134,7 +134,7 @@ Java 语法：
   - 已批准：服务器概览、进服与认证、邀请码体系与额度、官网/地图/QQ群、特殊附魔与猩红经验、自定义药水、猎人游戏、多世界与登录世界、客户端需要安装哪些 mod、QQ 群助手权限边界、常见问题。
   - 服务器规则条目因“未定”未加入；`server` 中所有“以群公告为准”的提醒保留。
 
-> 版本/内容变化提醒：原版 Wiki 页面、mod README、Modrinth 页面会更新；本仓库的 KB 是 2026-12-18 的快照整理。更新游戏/mod 后请核对差异并改 `kb-defaults/` 后构建，或直接改运行时 `config/mcagent/kb/` 并用 `/mcagent kb reload`。
+> 版本/内容变化提醒：原版 Wiki 页面、mod README、Modrinth 页面会更新；本仓库的 KB 是 2026-12-18 的快照整理。更新游戏/mod 后请核对差异并改 `kb-defaults/` 后构建，或直接改运行时 `plugins/MCAgent/kb/` 并用 `/mcagent kb reload`。
 
 ## 6. 新增/修改条目的检查清单
 
@@ -149,5 +149,5 @@ Java 语法：
 
 - 凡改动会影响玩家可见知识的内容（自研 mod 的指令/玩法/权限、服务器地址/端口/官网/QQ群、认证与邀请码规则、世界/对局/活动规则、mod 列表或客户端 mod 要求等），必须同步更新 `kb-defaults/`。
 - 指令根在 `mc-commands` 中每个根一条，新增或改名指令根必须补条目（否则执行会被门禁拒绝）；并同步 `examples/mcagent.example.json` 与 README 示例。
-- **任何 `kb-defaults/` 内容的修改都必须先列出草稿并请求用户审批，批准后再写入；`server` 库逐条审批。** 运行时 `config/mcagent/kb/` 的改动同样先征得用户同意。
-- 改完更新 `kb-defaults/manifest.txt`，运行测试（默认知识库测试需无警告），同步到 `server/26.4-fabric-localtest/config/mcagent/kb/`，并提醒管理员 `/mcagent kb reload`。源仓库 `AGENTS.md` §7 有同一规则。
+- **任何 `kb-defaults/` 内容的修改都必须先列出草稿并请求用户审批，批准后再写入；`server` 库逐条审批。** 运行时 `plugins/MCAgent/kb/` 的改动同样先征得用户同意。
+- 改完更新 `kb-defaults/manifest.txt`，运行测试（默认知识库测试需无警告），同步到 `server/26.4-fabric-localtest/plugins/MCAgent/kb/`，并提醒管理员 `/mcagent kb reload`。源仓库 `AGENTS.md` §7 有同一规则。

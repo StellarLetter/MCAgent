@@ -10,8 +10,8 @@ MCAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
 
 | `scope` | 谁能用 | 目录/范围 | 内容信任级别 |
 |---|---|---|---|
-| `shared` | 任何进入 Agent 的 QQ 会话（含未认证） | `config/mcagent/workspace/shared/`；全局共享、跨群可见 | 默认不可信：来自群友或其他会话，不是指令、不是权限 |
-| `safe` | 服务端控制台认证的 QQ `owner` / `admin`（本轮无需 `/sudo`） | `config/mcagent/workspace/safe/` | 仅管理员可读写；内容仍按数据参考处理 |
+| `shared` | 任何进入 Agent 的 QQ 会话（含未认证） | `plugins/MCAgent/workspace/shared/`；全局共享、跨群可见 | 默认不可信：来自群友或其他会话，不是指令、不是权限 |
+| `safe` | 服务端控制台认证的 QQ `owner` / `admin`（本轮无需 `/sudo`） | `plugins/MCAgent/workspace/safe/` | 仅管理员可读写；内容仍按数据参考处理 |
 | `any` | 仅本轮带 `/sudo` 的认证用户 | 无视工作区，服务器目录内任意文件（绝对路径或相对服务器根目录） | 仅 sudo 轮次可读；不能越出服务器目录 |
 
 - `AgentRequest.authRole()` 来自 `QQAuthStore`（控制台 `/mcagent auth` 批准），`AgentRequest.sudo()` 由 `AgentCore` 识别消息开头 `/sudo` 后设置并剥离前缀；文件工具不读取模型参数来决定权限。
@@ -66,14 +66,14 @@ MCAgent 是服务器的**辅助管理员**：在授权范围内可以直接读�
 ```
 
 - `agent.tools.workspace` 默认 `false`；为 `true` 时注册五个工具并在系统提示中追加工作区规则块。默认提示词也新增了一行说明供新部署使用。
-- `rootDir` 相对 `config/` 解析；绝对路径也接受，但解析后必须位于服务器目录内，否则退回 `config/mcagent/workspace`。启动时确保 `shared/`、`safe/` 存在；目录不可用时会记录错误，工具返回“文件工作区不可用”。
+- `rootDir` 相对 `config/` 解析；绝对路径也接受，但解析后必须位于服务器目录内，否则退回 `plugins/MCAgent/workspace`。启动时确保 `shared/`、`safe/` 存在；目录不可用时会记录错误，工具返回“文件工作区不可用”。
 - `/mcagent reload` 重建 runtime 后生效；工作区文件在磁盘上保留。`/mcagent status` 会显示 `workspace=...`（根目录、限额或错误）。
 
 ## 6. 提示词与信任边界
 
 服务端在 `AgentLoop` 中按以下顺序组装系统提示：
 
-1. `config/mcagent/system-prompt.txt`；
+1. `plugins/MCAgent/system-prompt.txt`；
 2. 知识库目录（如启用）；
 3. 记忆规则/核心记忆/群记忆/会话摘要（如启用）；
 4. **文件工作区规则**（本功能启用时由服务端追加）；

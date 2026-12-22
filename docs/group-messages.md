@@ -19,7 +19,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 
 - 入口：`QQGatewayClient` 处理 `GROUP_MESSAGE_CREATE`（字段与 @ 事件一致，`content` 保留 `<@member_openid>` / `<@all>`），交给 `MCAgentServer.onFullMessage`。其中 `mentions[].is_you=true` 的消息（QQ 0.14.0 起的新协议把群 @ 也推成这个事件）会同时按 @ 直接轮处理：正文去掉机器人自己的标签，仍写入全量存储作上下文，但因已按 @ 处理而不参与激活判断。
 - 过滤：沿用 `allowedGroupOpenIds`（留空为发现模式）；`author.bot=true` 的机器人消息被丢弃；空内容不参与判断；同一消息 id 只存一次。
-- 存储：`config/mcagent/group-messages/<group_openid>.jsonl`，每行一条：
+- 存储：`plugins/MCAgent/group-messages/<group_openid>.jsonl`，每行一条：
 
 ```json
 {"id":"...","group_openid":"...","member_openid":"...","nickname":"群友","content":"...","timestamp":"...","received_at":1766150000000}
@@ -55,7 +55,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 ## 5. 主动消息与本地额度
 
 - `ProactiveSendTool` 调 `QQApiClient.sendGroupMessage(group, part, null, 0)`，请求体不带 `msg_id`/`msg_seq`，即 QQ 主动消息；
-- 本地 `ProactiveMessageLimiter` 默认：Bot 30 条/分（未认证的安全值，认证账号可调到 60）、单群 20 条/分、单群 1000 条/日（上限与平台一致）；分钟窗口在内存，每日计数持久化到 `config/mcagent/proactive-state.json`（按天清零，重启保留当日计数，分钟窗口重启后重置）；
+- 本地 `ProactiveMessageLimiter` 默认：Bot 30 条/分（未认证的安全值，认证账号可调到 60）、单群 20 条/分、单群 1000 条/日（上限与平台一致）；分钟窗口在内存，每日计数持久化到 `plugins/MCAgent/proactive-state.json`（按天清零，重启保留当日计数，分钟窗口重启后重置）；
 - 本地额度用尽时工具返回错误结果，不发请求；`40034100`/`40034105` 等平台错误会写入 `lastError` 并返回给模型，让它停止重试；`/mcagent status` 显示 `proactive=sent=… denied=… lastError=…`；
 - 没有自动回退到带 `msg_id` 的被动回复。
 
@@ -79,7 +79,7 @@ MCAgent 0.10.0 新增两条能力：保存群内全量消息（`GROUP_MESSAGE_CR
 - 旧配置缺少 `groupMessages` 时按默认值补齐（全关）；`/mcagent reload` 生效，重载会重建存储/激活服务并丢弃未判断的缓冲（消息本身已保存）；
 - 数值超范围会被夹取：`maxMessages` 20–10000、`batchSeconds` 3–120、`cooldownSeconds` 0–600、`botPerMinute` 1–60、`groupPerMinute` 1–20、`groupPerDay` 1–1000；
 - 机器人称呼统一由顶层 `botNames` 配置（去空、去重、最多 10 个，每个截到 40 字符，全部为空时回退为 `["MCAgent"]`）；0.12.0 起旧的 `activation.names` 已移除，QQ 判断器与游戏内 @ 使用同一份 `botNames`。
-- 0.12.0 起游戏内非 @ 消息也使用 `activation.enabled`、`batchSeconds`、`cooldownSeconds`、主动额度与 `maxMessages`，其存储目录为 `config/mcagent/game-messages/`；详情见 [game-chat.md](game-chat.md)。
+- 0.12.0 起游戏内非 @ 消息也使用 `activation.enabled`、`batchSeconds`、`cooldownSeconds`、主动额度与 `maxMessages`，其存储目录为 `plugins/MCAgent/game-messages/`；详情见 [game-chat.md](game-chat.md)。
 
 ## 7. 线程与状态
 
@@ -104,6 +104,6 @@ proactive=sent=<已发段数> denied=<本地额度拒绝> lastError=<平台/本�
 - 判断为“批量 + 时间窗口”，触发有最多约 `batchSeconds` 的延迟；
 - 判断与普通轮次共用模型配置，不能单独指定更便宜的模型；
 - 只处理非机器人作者的群消息；自身消息不会再次触发；
-- 全量消息只保存、不提供模型读取工具；`/mcagent status` 只显示数量统计，查看消息内容需直接读 `config/mcagent/group-messages/` 下的 JSONL 文件；
+- 全量消息只保存、不提供模型读取工具；`/mcagent status` 只显示数量统计，查看消息内容需直接读 `plugins/MCAgent/group-messages/` 下的 JSONL 文件；
 - 多实例/多 bot 时本地分钟额度各自计数，最终仍以平台 `40034100` 为准；
 - 网关断线期间的消息依赖 QQ 侧重推，本 mod 没有主动拉取历史消息的接口。
