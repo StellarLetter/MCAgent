@@ -1,6 +1,3 @@
-import org.gradle.api.file.FileTreeElement
-import org.gradle.api.specs.Spec
-import java.io.File
 import java.util.zip.ZipFile
 
 plugins {
@@ -42,57 +39,6 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
 
-// The Paper platform layer lives in this subproject; every other source file is
-// reused from the Fabric project's src/main/java. The eight files below are the
-// only ones that touch net.minecraft/net.fabricmc and are replaced by Paper
-// implementations with the same package and class names.
-val sharedJava: File = layout.projectDirectory.dir("../src/main/java").asFile.canonicalFile
-val sharedTestJava: File = layout.projectDirectory.dir("../src/test/java").asFile.canonicalFile
-val platformFiles = setOf(
-    "MCAgentMod.java",
-    "MCAgentCommands.java",
-    "MCAgentServer.java",
-    "ExecuteGameCommandTool.java",
-    "ListPlayersTool.java",
-    "ServerStatusTool.java",
-    "ToolContext.java",
-    "ToolExecutor.java",
-)
-// These two tests exercise the Fabric command tree and the Minecraft-backed
-// command tool; the Paper platform layer has its own tests instead.
-val platformTests = setOf("MCAgentCommandsTest.java", "ExecuteGameCommandToolTest.java")
-
-fun under(file: File, root: File): Boolean =
-    file.canonicalPath.startsWith(root.canonicalPath + File.separator)
-
-sourceSets {
-    main {
-        java {
-            srcDir(sharedJava)
-            exclude(object : Spec<FileTreeElement> {
-                override fun isSatisfiedBy(element: FileTreeElement): Boolean =
-                    under(element.file, sharedJava) && element.name in platformFiles
-            })
-        }
-        resources {
-            srcDir("../src/main/resources")
-            exclude("fabric.mod.json")
-        }
-    }
-    test {
-        java {
-            srcDir(sharedTestJava)
-            exclude(object : Spec<FileTreeElement> {
-                override fun isSatisfiedBy(element: FileTreeElement): Boolean =
-                    under(element.file, sharedTestJava) && element.name in platformTests
-            })
-        }
-        resources {
-            srcDir("../src/test/resources")
-        }
-    }
-}
-
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release = javaVersion
@@ -103,7 +49,7 @@ tasks.processResources {
     val props = mapOf("version" to project.version.toString())
     inputs.properties(props)
     // plugin.yml carries ${version}; the bundled mcagent/kb-defaults resources
-    // are copied byte-for-byte from the Fabric project (never expanded).
+    // are packaged byte-for-byte (never expanded).
     filesMatching("plugin.yml") {
         expand(props)
     }
@@ -130,8 +76,7 @@ tasks.jar {
 }
 
 // Build-time guard: the plugin jar must contain the Paper entry point, the
-// Paper platform classes, the default knowledge base and JCodec, and must not
-// leak the Fabric metadata file.
+// Paper platform classes, the default knowledge base and JCodec.
 val verifyPluginJar = tasks.register("verifyPluginJar") {
     group = "verification"
     description = "Verify that the Paper plugin jar contains its required entries"
@@ -151,10 +96,6 @@ val verifyPluginJar = tasks.register("verifyPluginJar") {
             val names = zip.entries().asSequence().map { it.name }.toSet()
             val missing = required.filterNot { it in names }
             check(missing.isEmpty()) { "Plugin jar is missing required entries: $missing" }
-            check("fabric.mod.json" !in names) { "Plugin jar must not contain fabric.mod.json" }
-            check("me/stellarletter/mcagent/MCAgentMod.class" !in names) {
-                "Plugin jar must not contain the Fabric entry point"
-            }
         }
     }
 }
