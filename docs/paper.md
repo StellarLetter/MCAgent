@@ -1,7 +1,7 @@
-# Paper 插件版（0.15.0）
+# Paper 插件版（0.16.0）
 
-MCAgent 同时提供 Paper 插件版：行为、配置、数据格式与 Fabric 版一致（以 README 为准），差别只在平台接入层。
-Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.15.0，产物 `MCAgent-Paper-0.15.0.jar`。纯服务端插件，不需要客户端 mod。
+MCAgent 同时提供 Paper 插件版：行为、配置、数据格式与 Fabric 版一致（以 README 为准），差别在平台接入层与数据位置——Paper 使用 Bukkit 插件数据目录 `plugins/MCAgent/`（`mcagent.json` 与全部数据平铺于此），Fabric 仍为 `config/mcagent.json` + `config/mcagent/**`。
+Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.16.0，产物 `MCAgent-Paper-0.16.0.jar`。纯服务端插件，不需要客户端 mod。
 
 ## 代码复用与目录
 
@@ -10,7 +10,7 @@ Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.15.0，产物 `MCA
 - resources 复用 `src/main/resources`（只排除 `fabric.mod.json`）：`mcagent/kb-defaults/**`、`manifest.txt` 与默认提示词内容都不复制、不改动，与 Fabric 版是同一份资源；`plugin.yml` 由 Paper 子工程提供。
 - 测试复用 `src/test/java` 中除 `MCAgentCommandsTest`、`ExecuteGameCommandToolTest` 外的全部测试；这两个依赖 Fabric 命令树 Bootstrap / NMS 命令源，平台相关测试由 `paper/src/test/java` 提供。
 - 依赖：`io.papermc.paper:paper-api:26.4.1.build.81-alpha`（compileOnly，仓库 `https://repo.papermc.io/repository/maven-public/`，运行时由 Paper 提供 API/Adventure/Gson/slf4j/Guava）；JCodec 0.2.5（`jcodec` + `jcodec-javase`）不重定位、整包打进插件 jar（与 Fabric 的 jar-in-jar 等价），供视频首帧解码。`verifyPluginJar` 在构建时检查 jar 含入口类、平台类、JCodec 类与 `mcagent/kb-defaults/manifest.txt`，且不含 `fabric.mod.json` 或 Fabric 入口。
-- 安装：把 `MCAgent-Paper-0.15.0.jar` 放进 Paper 服务端 `plugins/`。不需要 Fabric Loader / Fabric API。
+- 安装：把 `MCAgent-Paper-0.16.0.jar` 放进 Paper 服务端 `plugins/`。不需要 Fabric Loader / Fabric API。
 
 ## 平台层映射
 
@@ -19,7 +19,7 @@ Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.15.0，产物 `MCA
 | 入口与生命周期 | `MCAgentMod`（`ModInitializer`；`SERVER_STARTED` → `MCAgentServer.bootstrap`，`SERVER_STOPPING` → `stop`） | `MCAgentPlugin`（`JavaPlugin`；`onEnable` 设置 `/mcagent`、`/sudo` 执行器/补全、注册聊天监听并 `MCAgentServer.bootstrap(this)`；`onDisable` → `MCAgentServer.stop()`） |
 | 指令 | `MCAgentCommands`（Brigadier 命令树 + Fabric 权限谓词） | `MCAgentCommands`（`plugin.yml` + `CommandExecutor` + `TabCompleter`） |
 | 聊天入口 | `ServerMessageEvents.CHAT_MESSAGE`（`ChatType.CHAT`，`signedContent()`） | `GameChatListener`（`AsyncChatEvent`，`originalMessage()` 的 Adventure Component 转纯文本） |
-| 控制器 | `MCAgentServer(MinecraftServer, config)`；`getServerDirectory()`、`server.execute`、`executeIfPossible`、`broadcastSystemMessage` | `MCAgentServer(MCAgentPlugin)`；服务器根 = `plugins` 目录的父目录；`GlobalRegionScheduler` 调度主线程任务；回复在主线程发送给在线玩家与控制台 |
+| 控制器 | `MCAgentServer(MinecraftServer, config)`；`getServerDirectory()`、`server.execute`、`executeIfPossible`、`broadcastSystemMessage` | `MCAgentServer(MCAgentPlugin)`；数据目录 = `plugin.getDataFolder()`（`plugins/MCAgent`），服务器根 = `plugins` 目录的父目录；`GlobalRegionScheduler` 调度主线程任务；回复在主线程发送给在线玩家与控制台 |
 | 工具主线程调度 | `ToolExecutor(..., server, server::execute, ...)` | `ToolExecutor(..., plugin, runnable -> plugin.getServer().getGlobalRegionScheduler().execute(plugin, runnable), ...)` |
 | 工具上下文 | `ToolContext(MinecraftServer, AgentRequest)` | `ToolContext(MCAgentPlugin, AgentRequest)`，`server()` 返回 `plugin.getServer()` |
 | 游戏指令 | `ExecuteGameCommandTool`：`performPrefixedCommand` + 自定义 `CommandSource`/`CommandResultCallback` | `ExecuteGameCommandTool`：`Server.dispatchCommand` + 控制台等价发送者，捕获反馈文本 |
@@ -61,10 +61,15 @@ Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.15.0，产物 `MCA
 
 ## 配置与数据路径
 
-- 服务器根：Paper 插件数据目录为 `<服务器根>/plugins/MCAgent`，平台层取 `plugins` 目录的父目录作为服务器根，等价于 Fabric 的 `MinecraftServer.getServerDirectory()`。
-- 与 Fabric 版完全相同的相对路径：`config/mcagent.json`、`config/mcagent/system-prompt.txt`、`config/mcagent/user-message.txt`、`config/mcagent/auth.json`、`config/mcagent/bindings.json`、`config/mcagent/memory/`（`memories.json`、`sessions.json`、`summaries.json`）、`config/mcagent/group-messages/`、`config/mcagent/game-messages/`、`config/mcagent/proactive-state.json`、`config/mcagent/kb/`、`config/mcagent/workspace/{shared,safe}`、`logs/mcagent-detailed.log`（相对服务器根，绝对路径也接受）。
-- `agent.workspace` 的校验（`rootDir` 必须在服务器目录内）与 `scope=any` 的服务器目录边界都由共享的 `WorkspaceStore` 用同一个服务器根检查，语义不变。
-- 迁移：停止 Fabric 服务端（同一个 QQ 机器人 AppID 不能同时被两处网关连接）→ 把 Fabric 服务器根的 `config/mcagent.json` 和整个 `config/mcagent/` 复制到 Paper 服务器根的相同位置 → 按需复制 `logs/mcagent-detailed.log` → 启动 Paper。格式无需转换；知识库、记忆、会话、工作区、认证/绑定均原样可用。Paper 运行目录已存在时不会被默认值覆盖；目录不存在时默认知识库从 Paper jar 内的 `mcagent/kb-defaults/` 释放（与 Fabric 同一份内容）。
+- Paper 使用 Bukkit 标准插件数据目录 `<服务器根>/plugins/MCAgent`（`plugin.getDataFolder()`）。配置与全部运行数据平铺在该目录：
+  - `mcagent.json`（配置，含密钥）；
+  - `system-prompt.txt`、`user-message.txt`（提示词）；
+  - `auth.json`、`bindings.json`、`proactive-state.json`；
+  - `memory/`（`memories.json`、`sessions.json`、`summaries.json`）、`group-messages/`、`game-messages/`、`kb/`、`workspace/{shared,safe}`。
+- 详细日志仍为 `<服务器根>/logs/mcagent-detailed.log`（`agent.detailedLogFile` 相对服务器根解析，绝对路径也接受）。
+- 服务器根取 `plugins` 目录的父目录，用于详细日志、`scope=any` 边界和 `agent.workspace.rootDir` 越界检查。Paper 上相对 `rootDir` 以 `plugins/MCAgent` 为基准；默认（共享配置里的 `mcagent/workspace`，Paper 自动映射为 `workspace`）为 `plugins/MCAgent/workspace`，配置无效或越界时也回退到该目录。
+- Fabric 版路径不变：`config/mcagent.json` 与 `config/mcagent/**`（相对 `rootDir` 以 `config/` 为基准）。两版配置 JSON 格式、知识库、记忆、会话、工作区、认证/绑定数据格式相同，知识库与默认提示词资源只有一份。
+- 迁移：停止 Fabric 服务端（同一个 QQ 机器人 AppID 不能同时被两处网关连接）→ 把 Fabric 服务器根的 `config/mcagent.json` 复制为 Paper 服务器根的 `plugins/MCAgent/mcagent.json`，把 `config/mcagent/` 内的全部内容（`system-prompt.txt`、`kb/`、`memory/`、`workspace/` 等）直接复制到 `plugins/MCAgent/` 下 → 按需复制 `logs/mcagent-detailed.log` → 启动 Paper。格式无需转换；知识库、记忆、会话、工作区、认证/绑定均原样可用。0.15.0 及更早 Paper 版使用 `config/`，升级时同样把 `config/mcagent.json` 与 `config/mcagent/**` 按上述方式手工移到 `plugins/MCAgent/`；插件不自动迁移旧文件，新位置缺失时生成安全默认配置（`enabled=false`）。Paper 运行目录已存在时不会被默认值覆盖；目录不存在时默认知识库从 Paper jar 内的 `mcagent/kb-defaults/` 释放（与 Fabric 同一份内容）。
 
 ## 构建与测试
 
@@ -72,11 +77,11 @@ Fabric 主工程版本保持 0.14.0；Paper 子工程版本 0.15.0，产物 `MCA
 $env:JAVA_HOME = 'D:\Java\jdk-25.0.4.1+1'
 $env:GRADLE_USER_HOME = 'D:\Gradle\home'
 cd D:\COSMOS\SMP\mods\MCAgent
-.\gradlew.bat -p paper build        # Paper 插件：paper/build/libs/MCAgent-Paper-0.15.0.jar
+.\gradlew.bat -p paper build        # Paper 插件：paper/build/libs/MCAgent-Paper-0.16.0.jar（数据目录 plugins/MCAgent）
 .\gradlew.bat test build            # Fabric 主工程：build/libs/MCAgent-0.14.0.jar
 ```
 
-- Paper 子工程运行 203 个测试：复用 190 个共享测试，加 `PaperCommandsTest`（5：控制台/玩家/管理权限与 Tab 补全、plugin.yml 元数据、打包资源）与 `PaperToolsTest`（8：服务器状态组装、只读 schema、sudo/知识库门禁、JCodec 可加载）；`verifyPluginJar` 随 `check`/`build` 运行。
+- Paper 子工程运行 205 个测试：复用 191 个共享测试，加 `PaperCommandsTest`（5：控制台/玩家/管理权限与 Tab 补全、plugin.yml 元数据、打包资源）与 `PaperToolsTest`（9：服务器状态组装、只读 schema、sudo/知识库门禁、JCodec 可加载、数据目录默认值映射）；`verifyPluginJar` 随 `check`/`build` 运行。
 - 未被 Paper 构建执行的 Fabric 测试只有 `MCAgentCommandsTest`（Bootstrap + Brigadier 命令树注册/谓词/参数序列化）与 `ExecuteGameCommandToolTest`（NMS 命令源/回调）；Paper 侧的访问规则、补全与门禁由上述 Paper 测试覆盖。
 - 真实 Paper 26.4 服务端的启动加载、`/mcagent` 指令、游戏聊天、工具执行与 QQ 联调在独立 Paper 测试服进行；常规构建/测试不启动服务器、不部署。
 

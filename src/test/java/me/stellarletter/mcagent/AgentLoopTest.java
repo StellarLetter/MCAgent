@@ -144,7 +144,8 @@ class AgentLoopTest {
 
     @Test
     void workspaceRulesComeBeforeIdentityNoteAndSudoGatesFileScopes(@TempDir Path dir) throws Exception {
-        WorkspaceStore workspace = new WorkspaceStore(dir.resolve("config"), dir, new MCAgentConfig.Workspace());
+        WorkspaceStore workspace = new WorkspaceStore(dir.resolve("config"),
+                dir.resolve("config").resolve("mcagent"), dir, new MCAgentConfig.Workspace());
         List<List<JsonObject>> requests = new ArrayList<>();
         AgentModel model = capturing(requests, finalTurn("好"), finalTurn("好"));
         MCAgentConfig.Agent policy = policy(4, 4);

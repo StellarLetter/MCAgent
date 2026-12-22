@@ -31,7 +31,8 @@ import com.google.gson.JsonParser;
 /**
  * File-backed knowledge base with progressive disclosure.
  *
- * <p>Layout: {@code config/mcagent/kb/<base-id>/base.json} plus one Markdown
+ * <p>Layout: {@code kb/<base-id>/base.json} in the MCAgent data directory (Fabric:
+ * {@code config/mcagent/}, Paper: {@code plugins/MCAgent/}) plus one Markdown
  * file per entry. The model only sees the base catalog by default; it must
  * call knowledge_list and knowledge_read to load entries. Every call rechecks
  * cheap file fingerprints and hot-swaps a new immutable snapshot when files
@@ -118,8 +119,8 @@ public final class KnowledgeBaseStore {
     private volatile String lastFingerprint = "missing";
     private volatile long lastAutoCheckMillis;
 
-    public KnowledgeBaseStore(Path configDir, MCAgentConfig.Knowledge config) {
-        this.root = configDir.resolve("mcagent").resolve(DIR_NAME);
+    public KnowledgeBaseStore(Path dataDir, MCAgentConfig.Knowledge config) {
+        this.root = dataDir.resolve(DIR_NAME);
         MCAgentConfig.Knowledge settings = config == null ? new MCAgentConfig.Knowledge() : config;
         this.maxEntryChars = Math.max(500, Math.min(20_000, settings.maxEntryChars));
         this.requireReadBeforeCommand = settings.requireReadBeforeCommand;

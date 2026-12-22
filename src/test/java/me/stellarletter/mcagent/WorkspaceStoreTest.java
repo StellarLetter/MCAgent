@@ -234,6 +234,19 @@ class WorkspaceStoreTest {
         assertTrue(status.contains("quota=500files/2097152B"));
     }
 
+    @Test
+    void paperLayoutKeepsWorkspaceInsideThePluginDataFolder() throws Exception {
+        Path serverDir = tempDir.resolve("server");
+        Path dataDir = serverDir.resolve("plugins/MCAgent");
+        Files.createDirectories(dataDir);
+        MCAgentConfig.Workspace config = new MCAgentConfig.Workspace();
+        config.rootDir = "workspace";
+        WorkspaceStore store = new WorkspaceStore(dataDir, dataDir, serverDir, config);
+        assertTrue(Files.isDirectory(dataDir.resolve("workspace/shared")));
+        assertTrue(Files.isDirectory(dataDir.resolve("workspace/safe")));
+        assertTrue(store.statusText().contains("root=plugins/MCAgent/workspace"));
+    }
+
     private WorkspaceStore store(MCAgentConfig.Workspace config) {
         Path serverDir = tempDir.resolve("server");
         Path configDir = serverDir.resolve("config");
@@ -242,7 +255,7 @@ class WorkspaceStoreTest {
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }
-        return new WorkspaceStore(configDir, serverDir,
+        return new WorkspaceStore(configDir, configDir.resolve("mcagent"), serverDir,
                 config == null ? new MCAgentConfig.Workspace() : config);
     }
 

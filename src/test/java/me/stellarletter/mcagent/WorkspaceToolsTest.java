@@ -131,7 +131,7 @@ class WorkspaceToolsTest {
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }
-        return new WorkspaceStore(configDir, serverDir, new MCAgentConfig.Workspace());
+        return new WorkspaceStore(configDir, configDir.resolve("mcagent"), serverDir, new MCAgentConfig.Workspace());
     }
 
     private static AgentRequest request(QQAuthRole role, boolean sudo) {

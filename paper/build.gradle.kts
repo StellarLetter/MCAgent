@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "me.stellarletter"
-version = "0.15.0"
+version = "0.16.0"
 base {
     archivesName = "MCAgent-Paper"
 }

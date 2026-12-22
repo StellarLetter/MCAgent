@@ -124,7 +124,7 @@ class QQBindStoreTest {
 
     @Test
     void duplicatePlayerInFileIsRejected() throws Exception {
-        Path file = tempDir.resolve("mcagent/bindings.json");
+        Path file = tempDir.resolve("bindings.json");
         Files.createDirectories(file.getParent());
         Files.writeString(file, """
                 {"version":1,"bindings":[

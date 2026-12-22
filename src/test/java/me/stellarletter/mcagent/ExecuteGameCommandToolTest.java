@@ -114,7 +114,7 @@ class ExecuteGameCommandToolTest {
     }
 
     private KnowledgeBaseStore knowledge() throws Exception {
-        Path kb = tempDir.resolve("mcagent/kb/mc-commands");
+        Path kb = tempDir.resolve("kb/mc-commands");
         Files.createDirectories(kb);
         Files.writeString(kb.resolve("base.json"),
                 "{\"name\":\"我的世界游戏指令\",\"description\":\"测试\",\"role\":\"commands\"}",

@@ -30,7 +30,7 @@ class GroupMessageStoreTest {
         assertEquals(2, store.storedGroups());
         assertEquals(3, store.storedMessages());
 
-        Path file = dir.resolve("mcagent").resolve("group-messages").resolve("g1.jsonl");
+        Path file = dir.resolve("group-messages").resolve("g1.jsonl");
         List<String> lines = Files.readAllLines(file);
         assertEquals(2, lines.size());
         assertTrue(lines.get(0).contains("\"m2\""));

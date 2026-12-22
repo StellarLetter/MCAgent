@@ -113,7 +113,13 @@ public final class WorkspaceStore {
     private final String initError;
     private final Object lock = new Object();
 
-    public WorkspaceStore(Path configDir, Path serverDirectory, MCAgentConfig.Workspace settings) {
+    /**
+     * @param baseDir     directory a relative {@code rootDir} resolves against
+     *                    (Fabric: {@code config/}, Paper: {@code plugins/MCAgent/})
+     * @param dataDir     MCAgent data directory; receives the default/fallback {@code workspace/}
+     * @param serverDirectory server root that {@code rootDir} must stay inside
+     */
+    public WorkspaceStore(Path baseDir, Path dataDir, Path serverDirectory, MCAgentConfig.Workspace settings) {
         MCAgentConfig.Workspace cfg = settings == null ? new MCAgentConfig.Workspace() : settings;
         this.maxReadBytes = cfg.maxReadBytes;
         this.maxWriteBytes = cfg.maxWriteBytes;
@@ -123,21 +129,22 @@ public final class WorkspaceStore {
         Path serverAbs = serverDirectory.toAbsolutePath().normalize();
         Path serverReal = realOrNormalized(serverAbs);
         this.serverRoot = serverReal;
-        Path configReal = realOrNormalized(configDir.toAbsolutePath().normalize());
+        Path baseReal = realOrNormalized(baseDir.toAbsolutePath().normalize());
+        Path fallback = realOrNormalized(dataDir.toAbsolutePath().normalize()).resolve(DIR_NAME).normalize();
 
         Path configured;
         try {
             Path rootSetting = Path.of(cfg.rootDir);
-            configured = rootSetting.isAbsolute() ? rootSetting : configReal.resolve(rootSetting);
+            configured = rootSetting.isAbsolute() ? rootSetting : baseReal.resolve(rootSetting);
             configured = configured.toAbsolutePath().normalize();
         } catch (InvalidPathException e) {
-            configured = configReal.resolve("mcagent").resolve(DIR_NAME).normalize();
+            configured = fallback;
             LOGGER.warn("MCAgent workspace rootDir is invalid ({}); using {}", cfg.rootDir, configured);
         }
         if (!configured.startsWith(serverRoot)) {
-            LOGGER.warn("MCAgent workspace rootDir {} is outside the server directory; using config/mcagent/{}",
-                    configured, DIR_NAME);
-            configured = configReal.resolve("mcagent").resolve(DIR_NAME).normalize();
+            LOGGER.warn("MCAgent workspace rootDir {} is outside the server directory; using {}",
+                    configured, fallback);
+            configured = fallback;
         }
 
         Path shared = configured.resolve(SHARED).normalize();

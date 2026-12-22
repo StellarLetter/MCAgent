@@ -1,6 +1,6 @@
 # AGENTS.md — MCAgent 工作区说明
 
-MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手，同时提供 Paper 插件版（`paper/` 独立 Gradle 子工程，0.15.0；Fabric 主工程仍为 0.14.0）。设计文档见 `docs/`（Paper 平台层见 `docs/paper.md`），行为以 `README.md` 为准。
+MCAgent：Minecraft 26.4 / Fabric 服务端上的 QQ 群与游戏内聊天 @ 助手，同时提供 Paper 插件版（`paper/` 独立 Gradle 子工程，0.16.0；Fabric 主工程仍为 0.14.0）。设计文档见 `docs/`（Paper 平台层见 `docs/paper.md`），行为以 `README.md` 为准。
 
 ## 1. 修改流程：先 fork，完成后合并
 
@@ -57,7 +57,7 @@ cd D:\COSMOS\SMP\.worktrees\MCAgent\<task-slug>
 - 产物 `build/libs/MCAgent-<version>.jar`。
 - 命令树/参数类型变更时，除单测外要保留 `MCAgentCommandsTest` 的 Bootstrap + CommandDispatcher 注册测试（`requires` 只能是 `PermissionProviderCheck` / `PermissionPredicates.custom`，参数必须是 `SerializableArgument`，用 `StringArgument.word()` / `StringArgument.greedyString()` / `getString()`）；`/mcagent` 与 `/sudo` 都要覆盖。
 - 测试不启动 Minecraft 服务端；涉及服务端线程的工具执行通过假 executor 验证。
-- Paper 插件版：`paper/` 是独立 Gradle 子工程（复用根 wrapper：`.\gradlew.bat -p paper build`），版本 0.15.0，产物 `paper/build/libs/MCAgent-Paper-0.15.0.jar`；Java 25，compileOnly Paper API `26.4.1.build.81-alpha`（repo `https://repo.papermc.io/repository/maven-public/`），JCodec 0.2.5 原样打包进 jar。`paper` 的 sourceSets 复用根工程 `src/main/java`（仅排除 8 个平台耦合文件：`MCAgentMod`、`MCAgentCommands`、`MCAgentServer`、`ExecuteGameCommandTool`、`ListPlayersTool`、`ServerStatusTool`、`ToolContext`、`ToolExecutor`）与 `src/main/resources`（仅排除 `fabric.mod.json`），平台层替代实现放在 `paper/src/main/java` 同包同名类；知识库与默认提示词资源只有一份（根工程），不得复制/改动。改共享源码或资源后须同时跑通 `.\gradlew.bat test build` 与 `.\gradlew.bat -p paper build`；Paper 平台测试为 `PaperCommandsTest`/`PaperToolsTest`，`verifyPluginJar` 会校验 jar 内容。Paper 版没有自动部署任务，不写入共享测试服。
+- Paper 插件版：`paper/` 是独立 Gradle 子工程（复用根 wrapper：`.\gradlew.bat -p paper build`），版本 0.16.0，产物 `paper/build/libs/MCAgent-Paper-0.16.0.jar`；Java 25，compileOnly Paper API `26.4.1.build.81-alpha`（repo `https://repo.papermc.io/repository/maven-public/`），JCodec 0.2.5 原样打包进 jar。`paper` 的 sourceSets 复用根工程 `src/main/java`（仅排除 8 个平台耦合文件：`MCAgentMod`、`MCAgentCommands`、`MCAgentServer`、`ExecuteGameCommandTool`、`ListPlayersTool`、`ServerStatusTool`、`ToolContext`、`ToolExecutor`）与 `src/main/resources`（仅排除 `fabric.mod.json`），平台层替代实现放在 `paper/src/main/java` 同包同名类；知识库与默认提示词资源只有一份（根工程），不得复制/改动。改共享源码或资源后须同时跑通 `.\gradlew.bat test build` 与 `.\gradlew.bat -p paper build`；Paper 平台测试为 `PaperCommandsTest`/`PaperToolsTest`，`verifyPluginJar` 会校验 jar 内容。Paper 版没有自动部署任务，不写入共享测试服。
 
 ## 3. 部署到本地测试服
 
@@ -90,5 +90,6 @@ cd D:\COSMOS\SMP\mods\MCAgent
 - 隐私：`config/mcagent/memory/` 下含 QQ openid、对话摘要与用户事实；`config/mcagent/game-messages/` 含玩家名、UUID 与游戏聊天；`logs/mcagent-detailed.log` 含消息全文。这些都是运行数据，不进 git、不公开分享。
 - 群全量消息与主动激活（0.10.0）：`config/mcagent/group-messages/` 与 `config/mcagent/proactive-state.json` 是运行数据（前者含 QQ 消息与 openid），不进 git、不公开分享。全量消息的写盘与“是否提到机器人”的模型判断只在独立低优先级线程 `MCAgent-GroupMessages` 上进行（网关回调只入队，不占网关/主线程）；命中后在原 `MCAgent-Worker` 上执行主动轮次（`AgentRequest.proactive=true`、系统强制 `sudo=false`，不解析 `/sudo` 前缀）；`send_group_message` 只在 QQ 主动轮可见/可用（游戏主动轮用 `send_game_message`，两者按 `AgentRequest.isGame()` 互斥），目标渠道取自服务端请求，模型只能传 `text`；主动消息不带 `msg_id`，必须经 `ProactiveMessageLimiter`（Bot 30/分默认、群 20/分、群 1000/日）并支持平台错误码回显。模型未调用该工具时不向群里发任何文本，主动轮失败不回复兜底消息。
 - 群 @ 事件（0.14.0）：QQ 现在把群 @ 消息作为 `GROUP_MESSAGE_CREATE` 推送，`mentions[].is_you=true` 标记 @ 机器人；网关把这类消息按 @ 直接轮处理（即使 `groupMessages.enabled=false`）并去掉正文里机器人自己的 `<@...>` 标签，`GROUP_AT_MESSAGE_CREATE` 继续兼容，两种事件同时到达按 `msg_id` 去重。全量路径仍会拿到该消息（落盘作上下文），但已按 @ 处理的消息不参与激活判断。
-- 配置文件含密钥（`config/mcagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
+- Paper 数据目录：Paper 版配置与全部运行数据直接位于 `plugins/MCAgent/`（`mcagent.json`、提示词、`kb/`、`memory/`、`workspace/`、`group-messages/`、`game-messages/`、`proactive-state.json`、`auth.json`、`bindings.json`），日志仍在 `<服务器根>/logs/mcagent-detailed.log`；Fabric 版仍是 `config/mcagent.json` + `config/mcagent/**`。共享代码接收数据目录本身（不自行追加 `mcagent/`）：Fabric 的 `MCAgentServer` 传入 `config/mcagent`，Paper 的传入 `getDataFolder()`。相对 `workspace.rootDir` 在 Fabric 相对 `config/`、在 Paper 相对 `plugins/MCAgent/`（共享默认值 `mcagent/workspace` 在 Paper 映射为 `workspace`）。Paper 旧位置的 `config/mcagent*` 不自动迁移。
+- 配置文件含密钥（`config/mcagent.json`；Paper 为 `plugins/MCAgent/mcagent.json`），不要提交；首次启动生成的默认配置是安全的（`enabled=false`）。
 - 发现本文件与现状不符时顺手修正，并在提交信息里说明。

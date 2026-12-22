@@ -332,9 +332,8 @@ class AgentCoreTest {
 
     @Test
     void promptCommandReplacesSystemPromptAndRawMessageForThisRoundOnly(@TempDir Path dir) throws Exception {
-        Path promptDir = dir.resolve("mcagent");
-        Files.createDirectories(promptDir);
-        Files.writeString(promptDir.resolve("debug.txt"), "DEBUG SYSTEM PROMPT", StandardCharsets.UTF_8);
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("debug.txt"), "DEBUG SYSTEM PROMPT", StandardCharsets.UTF_8);
         List<List<JsonObject>> requests = new ArrayList<>();
         AgentCore core = core((messages, tools, timeout) -> {
             requests.add(snapshot(messages));
@@ -431,8 +430,7 @@ class AgentCoreTest {
     private static Path promptDirWith(String name, String content) {
         try {
             Path dir = Files.createTempDirectory("mcagent-prompts");
-            Files.createDirectories(dir.resolve("mcagent"));
-            Files.writeString(dir.resolve("mcagent").resolve(name), content, StandardCharsets.UTF_8);
+            Files.writeString(dir.resolve(name), content, StandardCharsets.UTF_8);
             return dir;
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
