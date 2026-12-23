@@ -23,7 +23,8 @@ public final class RequestQQAuthTool implements AgentTool {
         return new ToolSpec("request_qq_auth",
                 "当 QQ 用户明确要求把自己的 QQ 账号认证为服务器服主/管理员时调用。工具生成一次性回执号；"
                         + "只有服务器控制台管理员执行 /mcagent auth <回执号> [owner|admin] 后才算认证成功。"
-                        + "不要为普通消息调用，不要编造回执号，批准前不要声称对方已认证。",
+                        + "不要为普通消息调用，不要编造回执号；回执号只能原样引用本工具本轮返回的 receipt，"
+                        + "不得把用户的昵称、玩家名或历史回执当作回执号；批准前不要声称对方已认证。",
                 schema, false);
     }
 
